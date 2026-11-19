@@ -79,6 +79,21 @@ def test_duplicate_entity_marker_is_rejected(processor):
         processor.postprocess_batch(['रक्कम <ID1> <ID1> आहे।'],'mar_Deva')
 
 
+def test_compound_identifiers_are_restored_whole_and_counted(processor):
+    from app.services.translation.contextual import protected_values
+    from app.services.translation.indic_processor import EntityPreservationError
+
+    source = 'ABC-123 ಮತ್ತು ABC-123 REF_903 -5.5% https://example.org/ID-12'
+    processor.preprocess_batch([source], 'kan_Knda', 'hin_Deva')
+    assert processor._entity_maps[0] == {1: 'ABC-123', 2: 'ABC-123', 3: 'REF_903', 4: '-5.5%', 5: 'https://example.org/ID-12'}
+    target = processor.postprocess_batch(['< ऐडि1 > और < ऐ. डि. 2 > <ID3> <ID4> <ID5>'], 'hin_Deva')[0]
+    assert protected_values(target) == protected_values(source)
+    assert protected_values(target.replace('ABC-', '-', 1)) != protected_values(source)
+    processor.preprocess_batch([source], 'kan_Knda', 'hin_Deva')
+    with pytest.raises(EntityPreservationError):
+        processor.postprocess_batch(['<ID1> और <ID3> <ID4> <ID5>'], 'hin_Deva')
+
+
 def test_unknown_placeholders_and_corrupted_marker_runs_are_rejected():
     from app.services.translation.generation import validate_native_output,OutputArtifactError
     for text in ('मूल्य < ID3 > है।','टोंगामध्ये ω09 ω0 ω2 ω1।'):

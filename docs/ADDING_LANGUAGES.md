@@ -1,6 +1,6 @@
 # Language extensions and Bengali beta
 
-`shared/languages.json` is the common backend/frontend registry. It controls language IDs, labels, native Unicode blocks, script names, IndicTrans2 tags, Indic NLP ISO codes, browser speech locales, starter examples, and learning capability flags. The backend exposes it at `GET /api/languages`; frontend language choices and its Language type derive from the same JSON. Unknown languages are rejected at API validation. Translation requests must use different source and target languages.
+`shared/languages.json` is the common backend/frontend registry. It controls language IDs, scripts, model tags, browser speech locales, starter examples, enabled `translation_targets` and the `arcade` capability. The backend exposes it at `GET /api/languages`. Enable each translation direction independently as it gains coverage. Foundations units are discovered from the language's lesson file. See the [Kannada rollout guide](KANNADA_BETA.md) for the first regional rollout using these capabilities.
 
 ## Bengali scope
 
@@ -12,7 +12,7 @@ The original Hindi–Marathi course remains separate. The Multilingual Arcade pr
 
 ## Add the next language
 
-1. Add its registry entry, including the correct native script range, ISO code, model tag, speech locale, starter examples, and conservative capability flags.
+1. Add its registry entry with the native script range, ISO code, model tag, speech locale and starter examples. Set `translation_targets` to the tested outgoing directions. Enable `arcade` when beginner vocabulary is available.
 2. Confirm that the configured neural checkpoint and `IndicScriptProcessor`/Indic NLP Library support its normalization and script conversion. The local processor supports Indic-script normalization, not arbitrary writing systems. Unsupported scripts need their own processor adapter.
 3. Provide a transliteration adapter and select it with `transliteration_backend`. Unknown adapters fail explicitly; do not reuse Hindi-trained weights for a new language. For Bengali, the adapter is `bengali_phonetic`; Hindi and Marathi use `devanagari`.
 4. Add human-reviewed sentence pairs with `scripts/add_reviewed_translation.py --source-language bengali --target-language hindi --source "ধন্যবাদ" --target "धन्यवाद" --reviewed`. This command writes one direction. Add the reverse separately only when reviewed. Freeze a separate benchmark before importing teaching examples.
@@ -22,8 +22,8 @@ The original Hindi–Marathi course remains separate. The Multilingual Arcade pr
 ## Verification
 
 Run `python scripts/check_language_readiness.py` for registry/script/content and
-evaluation-coverage checks. Add a versioned evaluation batch for every new
-direction before expanding the registry. Keep native/Roman/English card and
+evaluation-coverage checks. Add a versioned evaluation batch for every enabled
+direction. Keep native/Roman/English card and
 unavailable-voice browser checks. See the [review protocol](../data/quality/README.md)
 for held-out grouping, provenance and promotion gates. The checker explicitly
 leaves human language quality pending. English meanings remain supporting views;

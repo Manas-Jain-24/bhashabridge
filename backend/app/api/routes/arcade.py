@@ -1,14 +1,18 @@
 from app.core.auth import current_user, Identity
 from typing import Literal, Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from app.core.languages import Language
+from app.core.languages import LANGUAGES, Language
 from app.models.database import get_db
 from app.services.gamification import arcade
 from app.services.gamification.curriculum import course
 
 router = APIRouter()
+
+def require_arcade(language: str) -> None:
+    if not LANGUAGES[language]['arcade']:
+        raise HTTPException(404, 'Arcade content is unavailable for this language.')
 
 class StartGame(BaseModel):
     language: Language
@@ -26,10 +30,12 @@ class GameAnswer(BaseModel):
 
 @router.get("/arcade/stats/{language}")
 def game_stats(language: Language, db: Session = Depends(get_db), user: Identity = Depends(current_user)):
+    require_arcade(language)
     return arcade.stats(db, language, user_id=user.id)
 
 @router.post("/arcade/start")
 def start_game(request: StartGame, db: Session = Depends(get_db), user: Identity = Depends(current_user)):
+    require_arcade(request.language)
     return arcade.start_session(db, request.language, request.mode,request.difficulty,request.topic,request.practice,request.lesson_id,user_id=user.id)
 
 @router.get('/arcade/lessons/{language}')

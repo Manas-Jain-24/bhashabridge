@@ -75,3 +75,40 @@ def test_processor_handles_cross_script_round_trip():
     assert not has_native(prepared[0], "bengali")
     restored = processor.postprocess_batch([prepared[0].split(" ", 2)[2]], "ben_Beng")[0]
     assert has_native(restored, "bengali")
+
+
+def test_kannada_mixed_script_roman_bridge_preserves_identifiers():
+    from app.services.transliteration.kannada import phonetic_word
+
+    assert language_detector.detect_language('ನನಗೆ ನೀರು ಬೇಕು.') == 'kannada'
+    assert language_detector.normalize('jana   clg', language='kannada') == 'jana clg'
+    source = 'ನನಗೆ neeru beku. REF_903 ABC-123 -5.5% https://example.org/map'
+    native = transliteration_service.transliterate(source, 'kannada', 'latin_to_native')
+    assert native == 'ನನಗೆ ನೀರು ಬೇಕು. REF_903 ABC-123 -5.5% https://example.org/map'
+    roman = transliteration_service.transliterate(native, 'kannada', 'native_to_latin')
+    assert roman == 'nanage neeru beku. REF_903 ABC-123 -5.5% https://example.org/map'
+    assert phonetic_word('guru', True) == 'ಗುರು'
+    assert phonetic_word('ಗುರು', False) == 'guru'
+
+
+def test_kannada_api_direction_and_course_availability(client):
+    metadata = client.get('/api/languages').json()['kannada']
+    assert metadata['translation_targets'] == ['hindi'] and metadata['speech'] == 'kn-IN'
+    for endpoint in ('analyze', 'translate'):
+        request = {'text': 'ನಿಮಗೆ ಚಹಾ ಬೇಕಾ?', 'source_language': 'kannada', 'translation_mode': 'local'}
+        assert client.post(f'/api/{endpoint}', json={**request, 'target_language': 'bengali'}).status_code == 422
+        assert client.post(f'/api/{endpoint}', json={**request, 'target_language': 'hindi'}).status_code == 503
+    assert client.post('/api/analyze', json={'text': 'ನಿಮಗೆ ಚಹಾ ಬೇಕಾ?', 'translation_mode': 'local'}).status_code == 503
+    course = client.get('/api/arcade/lessons/kannada').json()
+    assert [unit['review_status'] for unit in course['units']] == ['source_checked', 'editorial_draft', 'editorial_draft']
+    game = client.post('/api/arcade/start', json={'language': 'kannada', 'mode': 'recognize', 'difficulty': 'beginner'})
+    assert game.status_code == 200 and game.json()['language'] == 'kannada'
+
+
+def test_kannada_frozen_source_is_excluded_from_memory(db_session):
+    source = 'ನಮ್ಮ ಊರಿಗೆ ನಿಮಗೆ ಸ್ವಾಗತ.'
+    db_session.add(ReviewedTranslation(source_language='kannada', target_language='hindi',
+        source_key=normalize_source(source), source_text=source, target_text='हमारे गाँव में आपका स्वागत है।',
+        provenance='test_fixture'))
+    db_session.flush()
+    assert lookup_reviewed(db_session, source, 'kannada', 'hindi') is None

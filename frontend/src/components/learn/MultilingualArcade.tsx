@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { languages, languageEntries, type Language } from '../../config/languages';
+import { languages, arcadeLanguages, type Language } from '../../config/languages';
 import { arcadeRequest, type ArcadeStats, type GameMode, type GameSession, type Difficulty, type Practice } from '../../services/arcade';
 import { FoundationsCourse } from './FoundationsCourse';
 import { speech } from '../../utils/speechEngine';
@@ -12,7 +12,7 @@ const modes: {id: GameMode; title: string; description: string}[] = [
 ];
 
 export function MultilingualArcade({initialLanguage, onProgressChange}: {initialLanguage: Language; onProgressChange?:()=>void}) {
-  const [language, setLanguage] = useState<Language>(initialLanguage);
+  const [language, setLanguage] = useState<Language>(languages[initialLanguage].arcade ? initialLanguage : arcadeLanguages[0][0]);
   const [stats, setStats] = useState<ArcadeStats | null>(null);
   const [run, setRun] = useState<GameSession | null>(null);
   const [mode, setMode] = useState<GameMode>('recognize');
@@ -110,7 +110,7 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
         <div><h2 className="text-2xl font-bold">Language Arcade</h2><p className="text-sm text-slate-400">Play with real corpus examples. Build script recognition one round at a time.</p></div>
         <label className="flex items-center gap-2 text-sm">Game language
           <select aria-label="Game language" className="bg-slate-900 border border-slate-700 rounded-xl p-2" value={language} onChange={e=>setLanguage(e.target.value as Language)}>
-            {languageEntries.map(([id, item])=><option key={id} value={id}>{item.label} · {item.native_name}</option>)}
+            {arcadeLanguages.map(([id, item])=><option key={id} value={id}>{item.label} · {item.native_name}</option>)}
           </select>
         </label>
       </div>

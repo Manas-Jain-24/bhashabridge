@@ -10,9 +10,9 @@ sys.path.insert(0,str(ROOT/'backend'))
 
 
 def frozen_sources():
-    from runtime_evaluation import load_cases
+    from runtime_evaluation import SUITES, load_cases
     from app.services.translation.corpus import normalize_source
-    _,rows=load_cases()
+    rows=(row for suite in SUITES for row in load_cases(suite)[1])
     return {(r['source_language'],normalize_source(r[key])) for r in rows for key in ('native_source','roman_source')}
 
 
@@ -29,6 +29,7 @@ def main():
     sub=parser.add_subparsers(dest='command',required=True)
     role=sub.add_parser('set-reviewer');role.add_argument('--username',required=True)
     draft=sub.add_parser('import-drafts');draft.add_argument('--owner-id',type=int,default=1)
+    draft.add_argument('--cases',type=Path,help='Import only this frozen diagnostic suite')
     export=sub.add_parser('export-training');export.add_argument('--output',type=Path,required=True)
     evaluation=sub.add_parser('export-evaluation');evaluation.add_argument('--output',type=Path,required=True)
     publish=sub.add_parser('publish-memory');publish.add_argument('--report-id',required=True)
@@ -46,8 +47,8 @@ def main():
             if not credential: raise ValueError('Create a named account first; the demo user cannot be a reviewer')
             credential.role='reviewer';db.commit();print('Reviewer role assigned to the named account.');return
         if args.command=='import-drafts':
-            from runtime_evaluation import load_cases
-            _,rows=load_cases()
+            from runtime_evaluation import SUITES, load_cases
+            rows=(row for suite in ((args.cases,) if args.cases else SUITES) for row in load_cases(suite)[1])
             if not db.get(User,args.owner_id): raise ValueError('Unknown owner')
             existing={row[0] for row in db.query(CorrectionReport.evaluation_id).all()}
             count=0

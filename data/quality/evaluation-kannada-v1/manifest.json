@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "frozen": true,
+  "human_reviewed": false,
+  "intents": 50,
+  "directional_rows": 100,
+  "native_and_roman_requests": 200,
+  "development_rows": 16,
+  "test_rows": 84,
+  "catalog_sha256": "78443719bcae8eaa008a249e60c66e9f02a8e6f77a28501e5590afce89aeb1bf",
+  "cases_sha256": "7731ab257c6e5be7c13c8595f1ca5c6afb48e52d905d52d7d6029240d945be00",
+  "split_unit": "semantic family, shared across all directions and spellings",
+  "note": "Frozen drafts support structural diagnostics, not accuracy or model promotion.",
+  "directions": [
+    [
+      "hindi",
+      "kannada"
+    ],
+    [
+      "kannada",
+      "hindi"
+    ]
+  ]
+}

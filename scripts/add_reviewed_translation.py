@@ -30,11 +30,14 @@ def main():
 
     from app.models.database import SessionLocal, init_db
     from app.models.entities import ReviewedTranslation
-    from app.services.translation.corpus import normalize_source, heldout_sources
+    from app.services.translation.corpus import normalize_source, heldout_sources, kannada_evaluation_sources
 
     source_key = normalize_source(args.source)
     forbidden_hi, forbidden_mr = heldout_sources()
-    if source_key in {"hindi": forbidden_hi, "marathi": forbidden_mr}.get(args.source_language, set()):
+    frozen = kannada_evaluation_sources()
+    if (source_key in {"hindi": forbidden_hi, "marathi": forbidden_mr}.get(args.source_language, set())
+            or (args.source_language, source_key) in frozen
+            or (target_language, normalize_source(args.target)) in frozen):
         parser.error("This source is in the frozen evaluation set; keep it out of translation memory.")
     init_db()
     with SessionLocal() as db:

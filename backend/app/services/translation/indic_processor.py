@@ -22,10 +22,10 @@ class EntityPreservationError(ValueError):
 
 
 class IndicScriptProcessor:
-    VERSION = 'windows-entities-v3'
+    VERSION = 'windows-entities-v4'
     CODES = {spec["flores"]: spec["iso"] for spec in LANGUAGES.values()}
     ENTITY = ENTITY_PATTERN
-    MARKER = re.compile(r'[<\[]\s*(?:id|आ[ईइय]\s*\.?\s*ड[ीि]\.?)\s*(\d+)\s*[>\]]', re.IGNORECASE)
+    MARKER = re.compile(r'[<\[]\s*(?:id|(?:आ[ईइय]|ऐ)\s*\.?\s*ड[ीि]\.?)\s*(\d+)\s*[>\]]', re.IGNORECASE)
 
     def __init__(self, inference=True):
         self.inference = inference

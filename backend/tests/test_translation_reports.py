@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-from app.core.languages import LANGUAGES
 
 spec = importlib.util.spec_from_file_location(
     'translation_reports', Path(__file__).resolve().parents[2] / 'scripts/finalize_translation_reports.py')
@@ -14,13 +13,13 @@ reports = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reports)
 
 
-def fixture_reports(tmp_path, count):
+def fixture_reports(tmp_path, count, languages=('hindi', 'marathi', 'bengali')):
     corpus = tmp_path / 'test.jsonl'
-    rows = [{'sentences': {language: f'{language} sentence {i}.' for language in LANGUAGES}} for i in range(3)]
+    rows = [{'sentences': {language: f'{language} sentence {i}.' for language in languages}} for i in range(3)]
     corpus.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
     directory = tmp_path / 'reports'
     directory.mkdir()
-    for source, target in itertools.permutations(LANGUAGES, 2):
+    for source, target in itertools.permutations(languages, 2):
         report = {
             'identity': {'source_language': source, 'target_language': target,
                          'test_sha256': hashlib.sha256(corpus.read_bytes()).hexdigest(),
@@ -35,15 +34,16 @@ def fixture_reports(tmp_path, count):
 
 
 @pytest.mark.parametrize('count,diagnostic', [(2, True), (3, False)])
-def test_summary_labels_actual_split_coverage(tmp_path, count, diagnostic):
-    directory, corpus = fixture_reports(tmp_path, count)
+@pytest.mark.parametrize('languages', [('hindi', 'marathi', 'bengali'), ('hindi', 'kannada')])
+def test_summary_labels_actual_split_coverage(tmp_path, count, diagnostic, languages):
+    directory, corpus = fixture_reports(tmp_path, count, languages)
     summary = reports.finalize(directory, corpus)
     assert summary['complete']
     assert summary['diagnostic_subset'] is diagnostic
     assert summary['examples_per_direction'] == count
     assert summary['full_split_examples_per_direction'] == 3
-    assert len(summary['directions']) == 6
-    # A saved summary does not count as a seventh direction on a repeat run.
+    assert {(row['source'], row['target']) for row in summary['directions']} == set(itertools.permutations(languages, 2))
+    # A saved summary is not itself a direction report.
     assert reports.finalize(directory, corpus) == summary
 
 

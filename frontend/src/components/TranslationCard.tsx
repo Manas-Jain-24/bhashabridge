@@ -123,7 +123,7 @@ export const TranslationCard: React.FC<TranslationCardProps> = ({
             <label className="text-[11px] font-semibold tracking-wider uppercase text-slate-400 mb-1 block">
               {languages[data.target_language as Language]?.label} ({languages[data.target_language as Language]?.script_label})
             </label>
-            <div className="font-devanagari text-2xl sm:text-3xl md:text-4xl font-bold tracking-wide text-white leading-relaxed">
+            <div lang={languages[data.target_language as Language]?.iso} className="font-devanagari text-2xl sm:text-3xl md:text-4xl font-bold tracking-wide text-white leading-relaxed">
               {data.translation_native}
             </div>
           </div>

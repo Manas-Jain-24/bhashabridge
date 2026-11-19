@@ -106,7 +106,9 @@ class RuleBasedLanguageDetector(BaseLanguageDetector):
         "clg": "college",
     }
 
-    def normalize(self, text: str) -> str:
+    def normalize(self, text: str, *, language: Optional[str] = None) -> str:
+        if language is not None and LANGUAGES[language]['script'] != 'devanagari':
+            return ' '.join(text.split())
         if not text:
             return ""
         # Collapse multiple whitespace

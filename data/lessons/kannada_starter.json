@@ -1,0 +1,45 @@
+{
+  "language": "kannada",
+  "version": 1,
+  "title": "Kannada Foundations",
+  "review_note": "Greetings were checked against CBSE Bhasha Sangam. Daily needs and travel are editorial drafts awaiting bilingual review.",
+  "units": [
+    {
+      "id": "greetings",
+      "title": "First conversations",
+      "review_status": "source_checked",
+      "source_url": "https://cbseacademic.nic.in/web_material/circulars/2018/guidelines_bhasha_sangam.pdf",
+      "note": "ನೀವು is a respectful way to address someone. The Roman spelling is a reading aid.",
+      "items": [
+        {"native": "ನಮಸ್ಕಾರ!", "roman": "namaskara", "english": "Hello!"},
+        {"native": "ನಿಮ್ಮ ಹೆಸರು ಏನು?", "roman": "nimma hesaru enu", "english": "What is your name?"},
+        {"native": "ನೀವು ಹೇಗಿದ್ದೀರಿ?", "roman": "neevu hegiddiri", "english": "How are you?"},
+        {"native": "ನಾನು ಚೆನ್ನಾಗಿದ್ದೇನೆ.", "roman": "naanu chennagiddene", "english": "I am fine."}
+      ]
+    },
+    {
+      "id": "daily_needs",
+      "title": "Daily needs",
+      "review_status": "editorial_draft",
+      "note": "Practice asking for something with ಬೇಕು and declining with ಬೇಡ.",
+      "items": [
+        {"native": "ನನಗೆ ನೀರು ಬೇಕು.", "roman": "nanage neeru beku", "english": "I need water."},
+        {"native": "ನನಗೆ ಚಹಾ ಬೇಡ.", "roman": "nanage chaha beda", "english": "I don't want tea."},
+        {"native": "ದಯವಿಟ್ಟು ಮತ್ತೆ ಹೇಳಿ.", "roman": "dayavittu matte heli", "english": "Please say it again."},
+        {"native": "ನನಗೆ ಅರ್ಥವಾಗಲಿಲ್ಲ.", "roman": "nanage arthavaagalilla", "english": "I didn't understand."}
+      ]
+    },
+    {
+      "id": "getting_around",
+      "title": "Getting around",
+      "review_status": "editorial_draft",
+      "note": "Use ಎಲ್ಲಿ to ask where something is and ಎಷ್ಟು to ask how much.",
+      "items": [
+        {"native": "ಬಸ್ ನಿಲ್ದಾಣ ಎಲ್ಲಿ ಇದೆ?", "roman": "bus nildaana elli ide", "english": "Where is the bus stop?"},
+        {"native": "ಟಿಕೆಟ್ ಬೆಲೆ ಎಷ್ಟು?", "roman": "tiket bele eshtu", "english": "How much is the ticket?"},
+        {"native": "ದಯವಿಟ್ಟು ಇಲ್ಲಿ ನಿಲ್ಲಿಸಿ.", "roman": "dayavittu illi nillisi", "english": "Please stop here."},
+        {"native": "ಈ ಬಸ್ ಮೈಸೂರಿಗೆ ಹೋಗುತ್ತದೆಯಾ?", "roman": "ee bus mysurige hoguttadeya", "english": "Does this bus go to Mysuru?"}
+      ]
+    }
+  ]
+}

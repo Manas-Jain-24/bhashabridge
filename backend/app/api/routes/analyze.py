@@ -1,5 +1,5 @@
-from app.core.languages import check_source_script
-from fastapi import APIRouter, Depends, HTTPException
+from app.core.languages import LANGUAGES, check_source_script, check_translation_pair
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from app.models.database import get_db
 from app.schemas.analyze import AnalyzeRequest, AnalyzeResponse
@@ -34,15 +34,12 @@ def analyze_sync(request: AnalyzeRequest, db: Session):
     # A shared word such as घर or nahi is not evidence to override an explicit
     # source selector. Heuristic detection is used only when the caller asks for it.
     detected_language = inferred_lang if request.source_language == 'auto' else request.source_language
-    # Detect first: Hindi chat replacements can change Bengali Roman words.
-    normalized = clean_input if detected_language == 'bengali' else language_detector.normalize(clean_input)
-
-    if request.target_language == detected_language and "target_language" in request.model_fields_set:
-        raise HTTPException(422, "Source and target languages must be different. Please choose another target language.")
-    if request.target_language and request.target_language != "auto" and request.target_language != detected_language:
-        target_lang = request.target_language
-    else:
-        target_lang = "hindi" if detected_language == "marathi" else "marathi"
+    normalized = language_detector.normalize(clean_input, language=detected_language)
+    targets = LANGUAGES[detected_language]['translation_targets']
+    target_lang = request.target_language
+    if 'target_language' not in request.model_fields_set and target_lang not in targets:
+        target_lang = targets[0]
+    check_translation_pair(detected_language, target_lang)
 
     # Convert Roman tokens even when the input also contains native characters.
     with stage('source_transliteration'):

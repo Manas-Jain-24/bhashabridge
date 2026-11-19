@@ -30,6 +30,7 @@ def main():
     parser.add_argument('--stream-weights',action='store_true',help='Read cached weights in bounded chunks to reduce Windows memory-map commit')
     parser.add_argument('--verify-generation-parity',action='store_true',help='Compare two stored predictions per resumed direction after generation optimization')
     parser.add_argument("--output-dir", type=Path, default=ROOT/'ml/evaluation/expanded')
+    parser.add_argument('--data-path', type=Path, default=ROOT/'data/processed/expanded/translation/test.jsonl')
     parser.add_argument("--limit", type=int, default=0, help="0 evaluates the full split; smaller runs are diagnostic only")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument('--require-device', choices=['cpu', 'cuda'], help='Fail instead of benchmarking on a different device')
@@ -58,12 +59,15 @@ def main():
                'cuda_version':torch.version.cuda,
                'device_name':torch.cuda.get_device_name(device) if device.type=='cuda' else 'CPU'}
     logging.info('Inference runtime: %s', json.dumps(runtime))
-    data_path=ROOT/'data/processed/expanded/translation/test.jsonl'
+    data_path=args.data_path
     rows=[json.loads(line) for line in data_path.read_text(encoding='utf-8').splitlines()]
+    available = set.intersection(*(set(row['sentences']) for row in rows)) & set(LANGUAGES) if rows else set()
+    if not rows or (not args.all_pairs and not {args.source, args.target} <= available):
+        parser.error('Choose languages present in the benchmark data.')
     total=len(rows)
     if args.limit: rows=rows[:args.limit]
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    pairs=itertools.permutations(LANGUAGES,2) if args.all_pairs else [(args.source,args.target)]
+    pairs=itertools.permutations(sorted(available),2) if args.all_pairs else [(args.source,args.target)]
     for source,target in pairs:
         name=f'{source}-{target}'+(f'-diagnostic-{len(rows)}' if len(rows)<total else '')
         output=args.output_dir/(name+'.json')

@@ -97,7 +97,7 @@ def download():
                         (RAW / f"{language}.{split}.txt").write_bytes(tar.extractfile(member).read())
 
 
-def lexicon(iso, split):
+def lexicon(iso, split, *, language=None):
     groups = defaultdict(Counter)
     for line in (RAW / f"{iso}.{split}.tsv").read_text(encoding="utf-8").splitlines():
         fields = line.split("\t")
@@ -107,7 +107,7 @@ def lexicon(iso, split):
         if not native or not re.fullmatch(r"[a-z]+", roman) or len(roman) > 35: continue
         if not all(unicodedata.category(c)[0] in "LM" for c in native): continue
         groups[native][roman] += int(count)
-    return [{"language": LANGUAGES[iso], "native": native, "roman": options.most_common(1)[0][0],
+    return [{"language": language or LANGUAGES[iso], "native": native, "roman": options.most_common(1)[0][0],
              "aliases": sorted(options), "attestations": sum(options.values()), "source": "Google Dakshina v1.0",
              "license": "CC-BY-SA-4.0", "source_split": split}
             for native, options in sorted(groups.items())]

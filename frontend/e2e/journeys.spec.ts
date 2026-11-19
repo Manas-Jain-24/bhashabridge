@@ -115,3 +115,35 @@ test('missing speech voice gives a usable fallback',async({page})=>{
   await page.getByRole('button',{name:'Listen in Marathi',exact:true}).click();
   await expect(page.getByRole('alert').filter({hasText:'Audio is unavailable'})).toBeVisible();
 });
+
+test('Kannada beta shows the translation and starter course on mobile', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.addInitScript(() => Object.defineProperty(window, 'speechSynthesis', {
+    configurable: true, value: {getVoices: () => [], cancel: () => {}, onvoiceschanged: null},
+  }));
+  await register(page);
+  const baseline = await greeting(page);
+  const source = page.getByLabel('I speak', {exact: true});
+  const target = page.getByLabel('I want to learn', {exact: true});
+  await source.selectOption('kannada');
+  await expect(target).toHaveValue('hindi');
+  await page.getByRole('button', {name: 'Swap languages'}).click();
+  await expect(source).toHaveValue('hindi');
+  await expect(target).toHaveValue('kannada');
+  await page.route('**/api/analyze', route => {
+    expect(route.request().postDataJSON()).toMatchObject({source_language: 'hindi', target_language: 'kannada'});
+    return route.fulfill({json: {...baseline, target_language: 'kannada', context_status: 'local_only',
+      translation_native: 'ನನಗೆ ನೀರು ಬೇಕು.', translation_roman: 'nanage neeru beku.', english_meaning: '',
+      english_meaning_source: 'unavailable', model_source: 'indictrans2-320m-neural'}});
+  });
+  await page.getByLabel('Sentence to translate').fill('मुझे पानी चाहिए।');
+  await page.getByRole('button', {name: 'Translate', exact: true}).click();
+  await expect(page.locator('[lang="kn"]').getByText('ನನಗೆ ನೀರು ಬೇಕು.', {exact: true})).toBeVisible();
+  await expect(page.getByText('nanage neeru beku.', {exact: true})).toBeVisible();
+  await page.getByRole('button', {name: 'Listen in Kannada', exact: true}).click();
+  await expect(page.getByRole('alert').filter({hasText: 'Audio is unavailable'})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.getByRole('button', {name: 'Open learning hub', exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'Kannada Foundations'})).toBeVisible();
+  await expect(page.getByText('0/3 checkpoints passed · 12 everyday phrases')).toBeVisible();
+});

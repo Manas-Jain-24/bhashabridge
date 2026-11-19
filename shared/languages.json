@@ -13,7 +13,9 @@
     "lessons": true,
     "sample_roman": "Mujhe Hindi seekhni hai",
     "sample_native": "मुझे हिन्दी सीखनी है।",
-    "transliteration_backend": "devanagari"
+    "transliteration_backend": "devanagari",
+    "translation_targets": ["marathi", "bengali", "kannada"],
+    "arcade": true
   },
   "marathi": {
     "label": "Marathi",
@@ -29,7 +31,9 @@
     "lessons": true,
     "sample_roman": "Mala Marathi shikaychi aahe",
     "sample_native": "मला मराठी शिकायची आहे।",
-    "transliteration_backend": "devanagari"
+    "transliteration_backend": "devanagari",
+    "translation_targets": ["hindi", "bengali"],
+    "arcade": true
   },
   "bengali": {
     "label": "Bengali",
@@ -45,6 +49,26 @@
     "lessons": false,
     "sample_roman": "ami bangla shikhte chai",
     "sample_native": "আমি বাংলা শিখতে চাই।",
-    "transliteration_backend": "bengali_phonetic"
+    "transliteration_backend": "bengali_phonetic",
+    "translation_targets": ["hindi", "marathi"],
+    "arcade": true
+  },
+  "kannada": {
+    "label": "Kannada",
+    "native_name": "ಕನ್ನಡ",
+    "script": "kannada",
+    "script_label": "Kannada",
+    "unicode_start": 3200,
+    "unicode_end": 3327,
+    "iso": "kn",
+    "flores": "kan_Knda",
+    "speech": "kn-IN",
+    "romanization": "experimental",
+    "lessons": false,
+    "sample_roman": "nanage neeru beku",
+    "sample_native": "ನನಗೆ ನೀರು ಬೇಕು.",
+    "transliteration_backend": "kannada_phonetic",
+    "translation_targets": ["hindi"],
+    "arcade": true
   }
 }

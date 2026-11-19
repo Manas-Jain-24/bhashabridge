@@ -6,8 +6,9 @@ from collections import defaultdict
 from sqlalchemy.orm import Session
 
 from app.models.entities import ReviewedTranslation
-from app.services.translation.corpus import ROOT, heldout_sources, normalize_source
+from app.services.translation.corpus import ROOT, heldout_sources, kannada_evaluation_sources, normalize_source
 from app.services.transliteration.service import transliteration_service
+from app.services.text_entities import ENTITY_PATTERN, protected_identifiers
 
 
 def seed_reviewed_translations(db: Session) -> int:
@@ -57,6 +58,9 @@ def lookup_reviewed(db: Session, text: str, source_language: str, target_languag
         text.strip(), language=source_language, direction="latin_to_native"
     )
     key = normalize_source(source_native)
+    frozen = kannada_evaluation_sources()
+    if (source_language, key) in frozen or (source_language, normalize_source(text)) in frozen:
+        return None
     row = db.query(ReviewedTranslation).filter_by(
         source_language=source_language, target_language=target_language, source_key=key
     ).first()
@@ -64,13 +68,15 @@ def lookup_reviewed(db: Session, text: str, source_language: str, target_languag
         return None
     # Ordinary punctuation/case normalization must not turn one opaque URL,
     # identifier or formatted number into another reviewed source sentence.
-    from app.services.text_entities import ENTITY_PATTERN
     entities=lambda value:[match.group(0) for match in ENTITY_PATTERN.finditer(value)]
     if entities(source_native)!=entities(row.source_text):
         return None
     roman = row.target_roman or transliteration_service.transliterate(
         row.target_text, language=target_language, direction="devanagari_to_latin"
     )
+    identifiers = protected_identifiers(text)
+    if protected_identifiers(row.target_text) != identifiers or protected_identifiers(roman) != identifiers:
+        return None
     return {
         "source_text": text,
         "source_language": source_language,

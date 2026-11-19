@@ -126,6 +126,9 @@ class NeuralTransliterationService(BaseTransliterationService):
         if backend == "bengali_phonetic":
             from app.services.transliteration.bengali import transliterate_bengali
             return transliterate_bengali(text, direction)
+        if backend == "kannada_phonetic":
+            from app.services.transliteration.kannada import transliterate_kannada
+            return transliterate_kannada(text, direction)
         if backend != "devanagari":
             raise HTTPException(503, "Transliteration is not available for this language yet.")
         if not text:

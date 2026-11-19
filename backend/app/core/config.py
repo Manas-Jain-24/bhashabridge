@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = DEFAULT_DATABASE_URL
     USE_MOCK_MODELS: bool = False
     BENGALI_NEURAL_TRANSLITERATION: bool = True
+    KANNADA_INDICXLIT: bool = False
     TESTING: bool = False
     APP_ENV: Literal['development', 'test', 'production'] = 'development'
     AUTH_MODE: Literal['local', 'accounts'] = 'local'

@@ -1,6 +1,5 @@
-from app.core.languages import rule_pair, check_source_script
+from app.core.languages import rule_pair, check_source_script, check_translation_pair
 from fastapi import HTTPException
-import os
 from app.core.config import settings
 from app.services.base import BaseTranslationService
 from app.services.translation.indictrans2 import indictrans2_adapter
@@ -11,6 +10,7 @@ from app.services.translation.contextual import contextual_translator, candidate
 from app.services.transliteration.service import transliteration_service
 from app.services.language_detection.detector import language_detector
 from app.services.runtime import stage
+from app.services.text_entities import protected_identifiers
 
 def get_translation_service() -> BaseTranslationService:
     """
@@ -30,6 +30,7 @@ translation_service = get_translation_service()
 def translate_with_memory(db, text: str, source_language: str, target_language: str,
                           script: str = "both", native_text=None, translation_mode=None):
     """Keep raw text available throughout normalization, local inference and assistance."""
+    check_translation_pair(source_language, target_language)
     check_source_script(text, source_language)
     mode = translation_mode or settings.TRANSLATION_MODE
     if mode not in ('local', 'hybrid'):
@@ -39,7 +40,7 @@ def translate_with_memory(db, text: str, source_language: str, target_language: 
     if reviewed is not None:
         return {**reviewed, 'context_status': 'reviewed', '_skip_tutor': mode == 'local'}
     if native_text is None:
-        normalized = ' '.join(text.split()) if source_language == 'bengali' else language_detector.normalize(text)
+        normalized = language_detector.normalize(text, language=source_language)
         with stage('transliteration'):
             native_text = transliteration_service.transliterate(normalized, language=source_language, direction='latin_to_native')
     engine = translation_service if rule_pair(source_language, target_language) else indictrans2_adapter
@@ -49,6 +50,10 @@ def translate_with_memory(db, text: str, source_language: str, target_language: 
         with stage('local_translation'):
             draft = engine.translate(text=native_text, source_language=source_language,
                                  target_language=target_language, script=script)
+            identifiers = protected_identifiers(text)
+            if any(protected_identifiers(draft[key]) != identifiers for key in ('translation_native', 'translation_roman')):
+                draft = None
+                raise HTTPException(503, 'The local translation changed an identifier. Try Hybrid mode or rephrase the input.')
     except HTTPException as exc:
         if exc.status_code != 503 or mode == 'local':
             raise

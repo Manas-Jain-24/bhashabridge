@@ -22,6 +22,14 @@ def has_native(text: str, language: str) -> bool:
 def rule_pair(source: str, target: str) -> bool:
     return {source, target} == {"hindi", "marathi"}
 
+def check_translation_pair(source: str, target: str) -> None:
+    from fastapi import HTTPException
+
+    if source == target:
+        raise HTTPException(422, "Source and target languages must be different. Please choose another target language.")
+    if target not in LANGUAGES[validate_language(source)]["translation_targets"]:
+        raise HTTPException(422, f"Translation from {LANGUAGES[source]['label']} to {LANGUAGES[target]['label']} is not available.")
+
 InputText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 def check_source_script(text: str, language: str):

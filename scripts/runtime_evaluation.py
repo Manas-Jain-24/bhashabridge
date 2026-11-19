@@ -4,14 +4,18 @@ import asyncio
 from collections import Counter, defaultdict
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import time
 
+from build_runtime_evaluation import DEFAULT_DIRECTIONS, DIRECTORY, KANNADA_DIRECTORY
+
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'backend'))
-DATA=ROOT/'data/quality/evaluation-draft-v1'
+DATA=DIRECTORY
+SUITES=(DATA, KANNADA_DIRECTORY)
 
 
 def load_cases(directory=DATA):
@@ -20,11 +24,13 @@ def load_cases(directory=DATA):
         if hashlib.sha256((directory/name).read_bytes()).hexdigest()!=manifest[key]:
             raise ValueError(f'Frozen evaluation changed: {name}')
     rows=[json.loads(line) for line in (directory/'cases.jsonl').read_text(encoding='utf-8').splitlines()]
-    if len(rows)!=300 or len({r['id'] for r in rows})!=300:
+    count=manifest['directional_rows']
+    if len(rows)!=count or len({r['id'] for r in rows})!=count:
         raise ValueError('Missing or duplicate evaluation cases')
     directions=Counter((r['source_language'],r['target_language']) for r in rows)
-    if len(directions)!=6 or set(directions.values())!={50}:
-        raise ValueError('Each of six directions requires 50 intents')
+    expected={tuple(pair):manifest['intents'] for pair in manifest.get('directions', DEFAULT_DIRECTIONS)}
+    if directions != expected:
+        raise ValueError('Frozen evaluation does not match the declared direction counts')
     groups=defaultdict(set)
     for row in rows:
         groups[row['group_id']].add(row['split'])
@@ -52,6 +58,7 @@ def summarize(attempts):
     summary={}
     for key,rows in slices.items():
         values=sorted(row['elapsed_seconds'] for row in rows)
+        cer=[row['source_estimate_cer_against_draft'] for row in rows if 'source_estimate_cer_against_draft' in row]
         summary[key]={'attempted':len(rows),'responses':sum('result' in r for r in rows),
             'errors':dict(Counter(r['error'] for r in rows if 'error' in r)),
             'assisted':sum(r.get('result',{}).get('context_status')=='assisted' for r in rows),
@@ -59,6 +66,7 @@ def summarize(attempts):
             'memory_hits':sum(r.get('result',{}).get('context_status')=='reviewed' for r in rows),
             'protected_value_failures':sum(r.get('protected_values_preserved') is False for r in rows),
             'p50_seconds':values[(len(values)-1)//2], 'p95_seconds':values[int((len(values)-1)*.95)],
+            'mean_source_estimate_cer_against_draft':sum(cer)/len(cer) if cer else None,
             'draft_reference_exact_matches':sum(r.get('draft_reference_exact') is True for r in rows),
             'warning':'Draft comparisons and source-estimate CER are diagnostics, not reviewed accuracy.'}
     return summary
@@ -95,13 +103,16 @@ async def run(args):
     settings.CLOUD_USER_CALLS_PER_DAY=args.max_cloud_calls
     settings.CLOUD_TOTAL_CALLS=args.max_cloud_calls
     settings.CLOUD_TOTAL_SCOPE=hashlib.sha256(str(args.output.resolve()).encode()).hexdigest()
-    protocol={'cases_sha256':manifest['cases_sha256'],'mode':args.mode,'split':args.split,
+    kannada_lexicon=ROOT/'output/kannada-data/lexicon.jsonl'
+    protocol={'cases_sha256':manifest['cases_sha256'],'mode':args.mode,'split':args.split,'offline':args.offline,
               'limit':args.limit,'max_cloud_calls':args.max_cloud_calls,
               'model':settings.INDICTRANS2_MODEL_CHECKPOINT,'gemini_model':settings.GEMINI_TRANSLATION_MODEL,
               'prompt_version':PROMPT_VERSION,'timeout_seconds':settings.REQUEST_TIMEOUT_SECONDS,
               'runner_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'translation_engine':settings.TRANSLATION_ENGINE,'mock_models':settings.USE_MOCK_MODELS,
               'bengali_neural_transliteration':settings.BENGALI_NEURAL_TRANSLITERATION,
+              'kannada_indicxlit':settings.KANNADA_INDICXLIT,
+              'kannada_lexicon_sha256':hashlib.sha256(kannada_lexicon.read_bytes()).hexdigest() if kannada_lexicon.exists() else None,
               'backend_sha256':hashlib.sha256(b''.join(p.read_bytes() for p in sorted((ROOT/'backend/app').rglob('*.py')))).hexdigest()}
     if args.output.exists():
         if not args.resume: raise ValueError('Use a new output path or --resume; reports are never silently overwritten')
@@ -132,7 +143,9 @@ async def run(args):
                     with Session(engine) as db:
                         value=await run_inference(lambda session: analyze_sync(request,session),db,1,'evaluation',row['source_language'],row['target_language'])
                     result=value.model_dump()
-                    attempt.update(result=result,protected_values_preserved=protected_values(source)==protected_values(result['translation_native']),
+                    values=protected_values(source)
+                    attempt.update(result=result,protected_values_preserved=all(
+                        protected_values(result[key])==values for key in ('translation_native','translation_roman')),
                         source_estimate_cer_against_draft=edit_distance(result['native_text'],row['native_source'])/max(1,len(row['native_source'])),
                         draft_reference_exact=result['translation_native'].strip()==row['draft_target'].strip())
                 except Exception as error:
@@ -165,9 +178,15 @@ def main():
     parser.add_argument('--max-cloud-calls',type=int,default=0)
     parser.add_argument('--pause',type=float,default=0)
     parser.add_argument('--resume',action='store_true')
+    parser.add_argument('--offline',action='store_true',help='Use cached local model weights')
     args=parser.parse_args()
     if args.limit<0 or not 0<=args.max_cloud_calls<=100 or not 0<=args.pause<=60:
         parser.error('Invalid limit, cloud budget (0–100), or pause (0–60)')
+    if args.offline:
+        if args.mode != 'local':
+            parser.error('--offline requires local mode')
+        os.environ['HF_HUB_OFFLINE'] = '1'
+        os.environ['TRANSFORMERS_OFFLINE'] = '1'
     asyncio.run(run(args))
 
 

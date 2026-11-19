@@ -1,6 +1,6 @@
 import { MultilingualArcade } from './components/learn/MultilingualArcade';
 import { CorrectionQueue } from './components/CorrectionQueue';
-import { languages, languageEntries } from './config/languages';
+import { languages, languageEntries, translationTargets } from './config/languages';
 import React, { useState, useEffect, useRef } from 'react';
 import { Navbar } from './components/Navbar';
 import { BridgeModeSelector } from './components/BridgeModeSelector';
@@ -90,6 +90,7 @@ export default function App() {
   };
 
   const quickSamples = [
+    { label: 'Kannada · Need water', text: languages.kannada.sample_native, s: 'kannada', t: 'hindi' },
     { label: 'Bengali greeting', text: 'আপনি কেমন আছেন?', s: 'bengali', t: 'hindi' },
     { label: 'Learn Bengali', text: 'मुझे बंगाली सीखने की इच्छा है।', s: 'hindi', t: 'bengali' },
     { label: 'Learn Marathi', text: 'Mujhe Marathi seekhni hai', s: 'hindi', t: 'marathi' },
@@ -98,6 +99,27 @@ export default function App() {
     { label: 'Need water', text: 'Mala paani pahije', s: 'marathi', t: 'hindi' },
     { label: 'How are you?', text: 'Aap kaise hain?', s: 'hindi', t: 'marathi' },
   ];
+
+  const experimentalLanguages = [...new Set([sourceLang, targetLang])]
+    .filter(id => languages[id].romanization === 'experimental')
+    .map(id => languages[id].label);
+
+  const selectSource = (nextSource: Language) => {
+    invalidateAnalysis();
+    setSourceLang(nextSource);
+    const targets = translationTargets(nextSource);
+    if (!targets.includes(targetLang)) {
+      setTargetLang(targets.includes(sourceLang) ? sourceLang : targets[0]);
+    }
+  };
+
+  const selectTarget = (nextTarget: Language) => {
+    invalidateAnalysis();
+    setTargetLang(nextTarget);
+    if (translationTargets(sourceLang).includes(nextTarget)) return;
+    const sources = languageEntries.filter(([id]) => translationTargets(id).includes(nextTarget));
+    setSourceLang(sources.some(([id]) => id === targetLang) ? targetLang : sources[0][0]);
+  };
 
   const handleSwapLanguages = () => {
     const translatedText = analysisResult?.translation_native;
@@ -221,10 +243,10 @@ export default function App() {
                   <select
                     id="source-language-select"
                     value={sourceLang}
-                    onChange={(e) => { invalidateAnalysis(); setSourceLang(e.target.value as Language); if (e.target.value === targetLang) setTargetLang(sourceLang); }}
+                    onChange={(e) => selectSource(e.target.value as Language)}
                     className="appearance-none bg-slate-900 border border-slate-700 rounded-xl px-4 py-2 pr-8 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
-                    {languageEntries.map(([id, spec]) => <option key={id} value={id}>{spec.label}</option>)}
+                    {languageEntries.filter(([, spec]) => spec.translation_targets.length).map(([id, spec]) => <option key={id} value={id}>{spec.label}</option>)}
                   </select>
                   <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
                 </div>
@@ -247,10 +269,10 @@ export default function App() {
                   <select
                     id="target-language-select"
                     value={targetLang}
-                    onChange={(e) => { invalidateAnalysis(); setTargetLang(e.target.value as Language); if (e.target.value === sourceLang) setSourceLang(targetLang); }}
+                    onChange={(e) => selectTarget(e.target.value as Language)}
                     className="appearance-none bg-slate-900 border border-slate-700 rounded-xl px-4 py-2 pr-8 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
-                    {languageEntries.map(([id, spec]) => <option key={id} value={id}>{spec.label}</option>)}
+                    {languageEntries.filter(([id]) => languageEntries.some(([source]) => translationTargets(source).includes(id))).map(([id, spec]) => <option key={id} value={id}>{spec.label}</option>)}
                   </select>
                   <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-2.5 pointer-events-none" />
                 </div>
@@ -331,7 +353,7 @@ export default function App() {
             </div>
           </div>
 
-          {(sourceLang === 'bengali' || targetLang === 'bengali') && <p className="text-sm text-amber-200 p-3">Bengali beta: Roman spellings are experimental; check the native text. Find starter lessons and script games in Learn. Lesson labels show which material still needs review.</p>}
+          {!!experimentalLanguages.length && <p className="text-sm text-amber-200 p-3">{experimentalLanguages.join(' and ')} beta. Roman spellings are experimental. Check the native text. Starter lessons show their review status in Learn.</p>}
           {/* Action Buttons */}
           <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-800/80">
             <div className="text-xs text-slate-400">

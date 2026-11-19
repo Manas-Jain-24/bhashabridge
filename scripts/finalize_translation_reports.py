@@ -3,6 +3,7 @@
 No model calls or reference-dependent repairs. Keeps the original processed string
 when a prediction changes, and refuses incomplete reports.
 """
+import argparse
 import json
 import sys
 import itertools
@@ -13,12 +14,17 @@ from app.services.translation.punctuation import finish_native_sentence,POSTPROC
 from sacrebleu.metrics import BLEU,CHRF
 from app.core.languages import LANGUAGES
 
+DEFAULT_CORPUS = ROOT/'data/processed/expanded/translation/test.jsonl'
 
-def finalize(directory, corpus_path=ROOT/'data/processed/expanded/translation/test.jsonl'):
+
+def finalize(directory, corpus_path=DEFAULT_CORPUS):
     directory=Path(directory)
     corpus=[json.loads(line) for line in Path(corpus_path).read_text(encoding='utf-8').splitlines() if line.strip()]
     files=sorted(p for p in directory.glob('*.json') if p.name!='summary.json')
-    expected=set(itertools.permutations(LANGUAGES,2))
+    available = set.intersection(*(set(row['sentences']) for row in corpus)) & set(LANGUAGES) if corpus else set()
+    if len(available) < 2:
+        raise ValueError('A benchmark corpus requires aligned text in at least two languages')
+    expected=set(itertools.permutations(available,2))
     if len(files)!=len(expected): raise ValueError('Every language direction report is required')
     reports=[json.loads(p.read_text(encoding='utf-8')) for p in files]
     actual={(r['identity']['source_language'],r['identity']['target_language']) for r in reports}
@@ -78,8 +84,11 @@ def finalize(directory, corpus_path=ROOT/'data/processed/expanded/translation/te
 
 
 def main():
-    directory=Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/'ml/evaluation/expanded-diagnostic'
-    output=finalize(directory)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory', nargs='?', type=Path, default=ROOT/'ml/evaluation/expanded-diagnostic')
+    parser.add_argument('--data-path', type=Path, default=DEFAULT_CORPUS)
+    args = parser.parse_args()
+    output=finalize(args.directory, args.data_path)
     print(json.dumps(output,indent=2))
 
 

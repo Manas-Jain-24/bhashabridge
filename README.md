@@ -1,7 +1,7 @@
 # BhashaBridge 🌉
 > **Indian language learning with script bridges, multilingual games, and an evaluated Bengali word model**
 
-BhashaBridge helps Hindi, Marathi and Bengali learners move between Roman spellings and native scripts through translation, script practice and lesson checkpoints. Support varies by language: the original curated course focuses on Hindi–Marathi, while Bengali translation and Roman spelling support remain experimental. Measured results and review labels make those limits explicit.
+BhashaBridge helps Hindi, Marathi, Bengali and Kannada learners move between Roman spellings and native scripts through translation, script practice and lesson checkpoints. The curated course focuses on Hindi–Marathi. Bengali and Kannada have starter lessons and experimental Roman spelling support. Kannada translation is in beta with Hindi in both directions. See the [Kannada rollout guide](docs/KANNADA_BETA.md) for setup, results and review status.
 
 Translation now offers **Hybrid (local + Gemini)** and **Local model** modes. Hybrid preserves the original input alongside the spelling estimate and local draft, handles sentence meaning and ambiguity in one contextual response, and labels provider failures when falling back locally. The earlier sentence-specific learning override has been removed. See the [root-cause diagnosis, architecture and runtime diagnostics](docs/TRANSLATION_PIPELINE.md); model assistance is not a correctness guarantee.
 

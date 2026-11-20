@@ -39,6 +39,7 @@ def test_two_users_cannot_access_sessions_reports_or_progress(client, db_session
     bob = register(other, 'bobby')
     assert bob['id'] != alice['id']
     assert other.get('/api/arcade/session/'+started['session_id']).status_code == 404
+    assert other.post('/api/arcade/session/'+started['session_id']+'/retry-missed').status_code == 404
     assert other.post('/api/arcade/answer', json={'session_id':started['session_id'],
         'question_id':started['question']['id'],'choice_id':'a'}).status_code == 404
     assert other.get('/api/corrections').json() == []

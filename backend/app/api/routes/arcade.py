@@ -46,8 +46,13 @@ def lessons(language: Language):
 def get_game(session_id: str, db: Session = Depends(get_db), user: Identity = Depends(current_user)):
     session = arcade.get_session(db, session_id, user_id=user.id)
     import json
-    return arcade.session_view(session, json.loads(session.state_json))
+    return arcade.session_view(session, json.loads(session.state_json), include_feedback=True)
 
 @router.post("/arcade/answer")
 def game_answer(request: GameAnswer, db: Session = Depends(get_db), user: Identity = Depends(current_user)):
     return arcade.submit_answer(db, request, user_id=user.id)
+
+
+@router.post('/arcade/session/{session_id}/retry-missed')
+def retry_missed(session_id: str, db: Session = Depends(get_db), user: Identity = Depends(current_user)):
+    return arcade.retry_missed(db, session_id, user_id=user.id)

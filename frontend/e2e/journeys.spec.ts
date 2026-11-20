@@ -147,3 +147,228 @@ test('Kannada beta shows the translation and starter course on mobile', async ({
   await expect(page.getByRole('heading', {name: 'Kannada Foundations'})).toBeVisible();
   await expect(page.getByText('0/3 checkpoints passed · 12 everyday phrases')).toBeVisible();
 });
+
+test('Arcade keyboard play carries a streak into the recap and opens due reviews', async ({page}) => {
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await register(page);
+  await page.getByRole('button', {name: 'Learn & Play Hub', exact: true}).click();
+
+  const words = ['पाणी', 'चहा', 'आकाश', 'मीठ'];
+  const roman = ['paani', 'chaha', 'aakaash', 'meeth'];
+  const question = (index: number) => ({id: `test-${index}`, prompt: roman[index], source: 'Playwright fixture',
+    options: words.map((_, option) => ({id: `${option}`, text: words[(index + option) % words.length]}))});
+  const session = (answered: number, practice = 'mixed') => ({session_id: 'test-round', language: 'marathi', mode: 'recognize',
+    difficulty: 'beginner', practice, score: Math.min(3, answered) * 100, correct: Math.min(3, answered),
+    answered, total: 4, lives: answered === 4 ? 2 : 3, remaining_seconds: 900, done: answered === 4,
+    question: answered === 4 ? null : question(answered)});
+
+  await page.route('**/api/arcade/start', route => {
+    const {mode, practice} = route.request().postDataJSON();
+    return mode === 'recognize' ? route.fulfill({json: session(0, practice)}) : route.fallback();
+  });
+  await page.route('**/api/arcade/answer', route => {
+    const {question_id, choice_id} = route.request().postDataJSON();
+    const index = Number(question_id.split('-')[1]);
+    expect(choice_id).toBe(index === 3 ? '1' : '0');
+    return route.fulfill({json: {...session(index + 1), feedback: {question_id, correct: index !== 3,
+      reference: words[index], roman: roman[index], xp_awarded: index === 3 ? 0 : 5}}});
+  });
+
+  await page.getByRole('button', {name: /Word Match.*Start round/}).click();
+  for (let index = 0; index < 4; index++) {
+    await expect(page.getByRole('heading', {name: roman[index], exact: true})).toBeFocused();
+    await page.keyboard.press(index === 3 ? '2' : '1');
+    if (index === 2) await expect(page.getByText('3 in a row!', {exact: true})).toBeVisible();
+    if (index === 3) {
+      await expect(page.locator('button[data-result="missed"]')).toContainText('पाणी');
+      await expect(page.locator('button[data-result="correct"]')).toContainText('मीठ');
+    }
+    await expect(page.getByRole('button', {name: index === 3 ? 'See round result' : 'Next question'})).toBeFocused();
+    await page.keyboard.press('Enter');
+  }
+
+  await expect(page.getByRole('heading', {name: 'Round complete'})).toBeFocused();
+  await expect(page.getByText('+15', {exact: true})).toBeVisible();
+  await page.getByText('Words to revisit · 1', {exact: true}).click();
+  await expect(page.getByRole('button', {name: 'Listen to मीठ'})).toBeVisible();
+  const reviewRequest = page.waitForRequest(request => request.url().endsWith('/api/arcade/start'));
+  await page.getByRole('button', {name: 'Practice due reviews'}).click();
+  expect((await reviewRequest).postDataJSON().practice).toBe('review');
+  await expect(page.getByRole('heading', {name: 'paani', exact: true})).toBeFocused();
+  await page.getByRole('button', {name: 'Game lobby'}).click();
+  await expect(page.getByRole('heading', {name: 'Language Arcade'})).toBeFocused();
+});
+
+test('Arcade restores a saved spelling answer and XP after losing the reply', async ({page}) => {
+  await register(page);
+  await page.getByRole('button', {name: 'Learn & Play Hub', exact: true}).click();
+  await page.getByText('Round settings', {exact: true}).click();
+  await page.getByLabel('Vocabulary topic').selectOption('numbers');
+  const starting = page.waitForResponse(response => response.url().endsWith('/api/arcade/start'));
+  await page.getByRole('button', {name: /Spelling Builder.*Start round/}).click();
+  const run = await (await starting).json();
+  const spellings: Record<string, string> = {'एक': 'ek', 'दोन': 'don', 'तीन': 'teen', 'चार': 'chaar', 'पाच': 'paach', 'सहा': 'saha'};
+  const prompt = page.getByRole('heading', {name: run.question.prompt, exact: true});
+  const firstTile = page.getByRole('button', {name: /^Tile 1:/});
+  await firstTile.click();
+  await expect(prompt).toBeFocused();
+  await expect(firstTile).toBeDisabled();
+  await page.keyboard.press('Backspace');
+  await expect(firstTile).toBeEnabled();
+
+  let posts = 0;
+  await page.route('**/api/arcade/answer', async route => {
+    posts += 1;
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    expect((await response.json()).feedback.xp_awarded).toBe(5);
+    await route.abort('failed');
+  });
+  for (const letter of spellings[run.question.prompt]) await page.keyboard.press(letter);
+  await expect(page.getByRole('button', {name: 'Check spelling'})).toBeEnabled();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('+5 XP', {exact: true})).toBeVisible();
+  await expect(page.getByText('1 of 6 answered', {exact: true})).toBeVisible();
+  expect(posts).toBe(1);
+});
+
+test('Arcade retries the original choice after both save and recovery fail', async ({page}) => {
+  await register(page);
+  await page.getByRole('button', {name: 'Learn & Play Hub', exact: true}).click();
+  const question = {id: 'retry-question', prompt: 'paani', source: 'Browser fixture', options: [{id: '0', text: 'पाणी'}, {id: '1', text: 'घर'}]};
+  const run = {session_id: 'retry-session', language: 'marathi', mode: 'recognize', difficulty: 'beginner', practice: 'mixed',
+    answered: 0, correct: 0, score: 0, total: 1, lives: 3, done: false, remaining_seconds: 30, question};
+  await page.route('**/api/arcade/start', route => route.fulfill({json: run}));
+  await page.route('**/api/arcade/session/retry-session', route => route.abort('failed'));
+  const choices: string[] = [];
+  await page.route('**/api/arcade/answer', async route => {
+    choices.push(route.request().postDataJSON().choice_id);
+    if (choices.length === 1) return route.fulfill({status: 502, body: 'Gateway unavailable'});
+    return route.fulfill({json: {...run, done: true, answered: 1, correct: 1, score: 100, question: null,
+      feedback: {question_id: question.id, choice_id: '0', correct: true, reference: 'पाणी', roman: 'paani', xp_awarded: 0, recorded_xp_awarded: 5}}});
+  });
+  await page.getByRole('button', {name: /Word Match.*Start round/}).click();
+  await expect(page.getByRole('heading', {name: 'paani'})).toBeFocused();
+  await page.keyboard.press('1');
+  await expect(page.getByRole('button', {name: 'Retry answer'})).toBeFocused();
+  await expect(page.getByRole('alert').filter({hasText: 'The Arcade request failed'})).toBeVisible();
+  await page.keyboard.press('2');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('+5 XP', {exact: true})).toBeVisible();
+  expect(choices).toEqual(['0', '0']);
+});
+
+test('Arcade Sprint keeps feedback when the timer expires during a save', async ({page}) => {
+  await register(page);
+  await page.getByRole('button', {name: 'Learn & Play Hub', exact: true}).click();
+  const question = {id: 'sprint-first', prompt: 'paani', source: 'Browser fixture', options: [{id: '0', text: 'पाणी'}, {id: '1', text: 'घर'}]};
+  const run = {session_id: 'sprint-session', language: 'marathi', mode: 'sprint', difficulty: 'beginner', practice: 'mixed',
+    answered: 0, correct: 0, score: 0, total: 2, lives: 3, done: false, remaining_seconds: 3, remaining_ms: 2500, question};
+  await page.route('**/api/arcade/start', route => route.fulfill({json: run}));
+  const saved = {...run, answered: 1, correct: 1, score: 100, question: {...question, id: 'sprint-next', prompt: 'ghar'},
+    feedback: {question_id: question.id, correct: true, reference: 'पाणी', roman: 'paani', xp_awarded: 5}};
+  let release!: () => void;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  let posts = 0;
+  let polls = 0;
+  await page.route('**/api/arcade/answer', async route => {
+    posts += 1;
+    await held;
+    await route.fulfill({json: saved});
+  });
+  await page.route('**/api/arcade/session/sprint-session', route => {
+    polls += 1;
+    return route.fulfill({json: {...saved, done: true, remaining_seconds: 0, remaining_ms: 0, question: null}});
+  });
+  await page.getByRole('button', {name: /60-second Sprint.*Start round/}).click();
+  await expect(page.getByRole('heading', {name: 'paani'})).toBeFocused();
+  await page.keyboard.press('1');
+  await page.keyboard.press('2');
+  await expect(page.getByText('0s', {exact: true})).toBeVisible();
+  expect(posts).toBe(1);
+  expect(polls).toBe(0);
+  release();
+  await expect(page.getByRole('button', {name: 'See round result'})).toBeVisible();
+  await expect(page.getByText('+5 XP', {exact: true})).toBeVisible();
+  await page.getByRole('button', {name: 'See round result'}).click();
+  await expect(page.getByRole('heading', {name: 'Round complete'})).toBeVisible();
+  expect(polls).toBe(1);
+});
+
+test('Arcade can exit a pending save and ignore its late reply', async ({page}) => {
+  await register(page);
+  await page.getByRole('button', {name: 'Learn & Play Hub', exact: true}).click();
+  let round = 0;
+  await page.route('**/api/arcade/start', route => {
+    round += 1;
+    return route.fulfill({json: {session_id: `exit-${round}`, language: 'marathi', mode: 'recognize', difficulty: 'beginner', practice: 'mixed',
+      answered: 0, correct: 0, score: 0, total: 2, lives: 3, done: false, remaining_seconds: 30,
+      question: {id: `question-${round}`, prompt: round === 1 ? 'paani' : 'ghar', source: 'Browser fixture', options: [{id: '0', text: 'पाणी'}]}}});
+  });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => {release = resolve;});
+  const outgoing = page.waitForRequest(request => request.url().endsWith('/api/arcade/answer'));
+  await page.route('**/api/arcade/answer', async route => {
+    await held;
+    await route.fulfill({json: {session_id: 'exit-1', done: true, answered: 1, score: 100, feedback: {question_id: 'question-1',
+      correct: true, reference: 'पाणी', roman: 'paani', xp_awarded: 5}}}).catch(() => {});
+  });
+  const start = page.getByRole('button', {name: /Word Match.*Start round/});
+  await start.click();
+  await expect(page.getByRole('heading', {name: 'paani'})).toBeFocused();
+  await page.keyboard.press('1');
+  await outgoing;
+  try {
+    await page.getByRole('button', {name: 'Game lobby'}).click();
+    await start.click();
+    await expect(page.getByRole('heading', {name: 'ghar'})).toBeFocused();
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('heading', {name: 'ghar'})).toBeVisible();
+  await expect(page.getByText('+5 XP', {exact: true})).toHaveCount(0);
+});
+
+test('Kannada Arcade replay drills only the missed items and can replay them again', async ({page}) => {
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await register(page);
+  await page.getByRole('button', {name: 'Learn & Play Hub', exact: true}).click();
+  await page.getByLabel('Game language').selectOption('kannada');
+  await page.getByText('Round settings', {exact: true}).click();
+  await page.getByLabel('Vocabulary topic').selectOption('numbers');
+  const initial = page.waitForResponse(response => response.url().endsWith('/api/arcade/start'));
+  await page.getByRole('button', {name: /Word Match.*Start round/}).click();
+  let round = await (await initial).json();
+  const answers: Record<string, string> = {ondu: 'ಒಂದು', eradu: 'ಎರಡು', mooru: 'ಮೂರು', naalku: 'ನಾಲ್ಕು', aidu: 'ಐದು', aaru: 'ಆರು'};
+  const missed: string[] = [];
+  const respond = async (text: string) => {
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/arcade/answer'));
+    await page.getByRole('button', {name: text, exact: true}).click();
+    const response = await pending;
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+  for (let index = 0; index < 3; index++) {
+    const {id, prompt, options} = round.question;
+    missed.push(id);
+    round = await respond(options.find((option: {text: string}) => option.text !== answers[prompt]).text);
+    await page.getByRole('button', {name: round.done ? 'See round result' : 'Next question'}).click();
+  }
+
+  const replayUrl = `/api/arcade/session/${round.session_id}/retry-missed`;
+  const replaying = page.waitForResponse(response => response.url().endsWith(replayUrl));
+  await page.getByRole('button', {name: 'Retry 3 missed items'}).click();
+  round = await (await replaying).json();
+  await expect(page.getByRole('heading', {name: 'Mistake replay'})).toBeVisible();
+  expect(round.total).toBe(3);
+  for (const id of missed) {
+    expect(round.question.id).toBe(id);
+    round = await respond(answers[round.question.prompt]);
+    await page.getByRole('button', {name: round.done ? 'See round result' : 'Next question'}).click();
+  }
+  await expect(page.getByText('You corrected every missed item!', {exact: true})).toBeVisible();
+  await expect(page.getByText('+15', {exact: true})).toBeVisible();
+  const repeating = page.waitForResponse(response => response.url().endsWith(replayUrl));
+  await page.getByRole('button', {name: 'Play again', exact: true}).click();
+  expect((await (await repeating).json()).question.id).toBe(missed[0]);
+});

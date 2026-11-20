@@ -4,7 +4,7 @@
  * pleasant haptic audio chimes, combo arpeggios, and game buzzers.
  */
 
-class SoundEffectsManager {
+export class SoundEffectsManager {
   private ctx: AudioContext | null = null;
   private isMuted: boolean = false;
 
@@ -15,7 +15,8 @@ class SoundEffectsManager {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (AudioCtx) {
-        this.ctx = new AudioCtx();
+        try { this.ctx = new AudioCtx(); }
+        catch { return null; }
       }
     }
 

@@ -115,6 +115,42 @@
 
 .arcade-best strong { color: var(--arcade-text); }
 
+.arcade-daily {
+  border: 1px solid #47705f;
+  border-radius: 1.15rem;
+  background: linear-gradient(120deg, #233d39, #1c2138 80%);
+}
+
+.arcade-daily-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .75rem;
+  padding: 1rem;
+}
+
+.arcade-daily-icon {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid #83d6b564;
+  border-radius: .85rem;
+  background: #a5f3ce1a;
+  color: var(--arcade-mint);
+}
+
+.arcade-daily h3 { font-size: 1.15rem; font-weight: 800; }
+.arcade-daily p { color: #d4e1e3; font-size: .8rem; }
+.arcade-daily-history { border-top: 1px solid #a5f3ce28; font-size: .79rem; }
+.arcade-daily-history summary { cursor: pointer; padding: .7rem 1rem; font-weight: 700; }
+.arcade-daily-history summary span { margin-left: .4rem; color: #c3d9d5; font-weight: 500; }
+.arcade-daily-history > p { padding: 0 1rem .65rem; }
+.arcade-daily-history ul { display: flex; flex-wrap: wrap; gap: .45rem; padding: 0 1rem .7rem; }
+.arcade-daily-history li { display: grid; gap: .1rem; min-width: 4.4rem; border-radius: .6rem; padding: .4rem .55rem; background: #141b2b; }
+.arcade-daily-history li time { color: var(--arcade-muted); }
+.arcade-daily-history li strong { color: var(--arcade-mint); }
+
 .language-arcade progress {
   display: block;
   width: 100%;
@@ -370,6 +406,8 @@
 }
 
 @media (max-width: 520px) {
+  .arcade-daily-main { grid-template-columns: auto minmax(0, 1fr); }
+  .arcade-daily-main > button { grid-column: 2; justify-self: start; }
   .arcade-board-heading h2 { font-size: .92rem; }
   .arcade-board-header .arcade-quiet-button { font-size: .71rem; padding-inline: .4rem; }
   .arcade-choices { grid-template-columns: minmax(0, 1fr); }

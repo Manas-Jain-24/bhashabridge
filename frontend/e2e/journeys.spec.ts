@@ -1,4 +1,9 @@
 import {test,expect,type Page} from '@playwright/test';
+import {readFileSync} from 'node:fs';
+
+const starterVocabulary = JSON.parse(readFileSync(new URL('../../data/lessons/starter_vocabulary.json', import.meta.url), 'utf8')) as {
+  words: {kannada: [string, string]; english: string}[];
+};
 
 async function register(page:Page) {
   await page.goto('/');
@@ -371,4 +376,76 @@ test('Kannada Arcade replay drills only the missed items and can replay them aga
   const repeating = page.waitForResponse(response => response.url().endsWith(replayUrl));
   await page.getByRole('button', {name: 'Play again', exact: true}).click();
   expect((await (await repeating).json()).question.id).toBe(missed[0]);
+});
+
+test('Kannada Daily Challenge resumes after reload and keeps one result after practice', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await register(page);
+  const enterArcade = async () => {
+    await page.getByRole('button', {name: 'Open learning hub', exact: true}).click();
+    await page.getByLabel('Game language').selectOption('kannada');
+  };
+  await enterArcade();
+  const dailyUrl = '/api/arcade/daily/kannada';
+  const startDaily = async (label: string) => {
+    const pending = page.waitForResponse(response => response.url().endsWith(dailyUrl));
+    await page.getByRole('button', {name: label, exact: true}).click();
+    const response = await pending;
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+
+  let round = await startDaily('Play daily challenge');
+  const originalId = round.session_id;
+  const answer = async (question: {id: string; prompt: string; mode: string; options?: {text: string}[]}, miss = false) => {
+    const entry = starterVocabulary.words.find(row => question.prompt === (
+      question.mode === 'spell' ? row.kannada[0] : question.mode === 'meaning' ? row.english : row.kannada[1]));
+    expect(entry).toBeDefined();
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/arcade/answer'));
+    if (question.mode === 'spell') {
+      await expect(page.getByRole('heading', {name: question.prompt, exact: true})).toBeFocused();
+      for (const letter of entry!.kannada[1]) await page.keyboard.press(letter);
+      await page.getByRole('button', {name: 'Check spelling'}).click();
+    } else {
+      const choice = miss ? question.options!.find(option => option.text !== entry!.kannada[0])!.text : entry!.kannada[0];
+      await page.getByRole('button', {name: choice, exact: true}).click();
+    }
+    const response = await pending;
+    expect(response.ok()).toBeTruthy();
+    const value = await response.json();
+    await page.getByRole('button', {name: value.done ? 'See round result' : 'Next question'}).click();
+    return value;
+  };
+  await answer(round.question);
+  await page.reload();
+  await enterArcade();
+  round = await startDaily('Resume daily challenge');
+  expect(round.session_id).toBe(originalId);
+  expect(round.answered).toBe(1);
+  await expect(page.getByText('Time left', {exact: true})).toHaveCount(0);
+
+  let missedId = '';
+  for (let index = 1; index < 5; index++) {
+    if (index === 2) missedId = round.question.id;
+    round = await answer(round.question, index === 2);
+  }
+  await expect(page.getByText('Daily result saved.', {exact: true})).toBeVisible();
+  await expect(page.getByText('+20', {exact: true})).toBeVisible();
+  expect(round.score).toBe(400);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+
+  const replaying = page.waitForResponse(response => response.url().endsWith(`/session/${originalId}/retry-missed`));
+  await page.getByRole('button', {name: 'Retry 1 missed item'}).click();
+  const replay = await (await replaying).json();
+  expect(replay.question.id).toBe(missedId);
+  await answer(replay.question);
+  await expect(page.getByText('You corrected every missed item!', {exact: true})).toBeVisible();
+  await page.getByRole('button', {name: 'Game lobby'}).click();
+  await page.getByText(/^Daily history/).click();
+  await expect(page.getByText('400 pts', {exact: true})).toBeVisible();
+  await expect(page.getByText('1 completed in 14 days', {exact: true})).toBeVisible();
+
+  const completed = await startDaily('View daily result');
+  expect(completed.session_id).toBe(originalId);
+  await expect(page.getByText('+20', {exact: true})).toBeVisible();
 });

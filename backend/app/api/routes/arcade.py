@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from app.core.languages import LANGUAGES, Language
 from app.models.database import get_db
-from app.services.gamification import arcade
+from app.services.gamification import arcade, daily_arcade
 from app.services.gamification.curriculum import course
 
 router = APIRouter()
@@ -31,7 +31,13 @@ class GameAnswer(BaseModel):
 @router.get("/arcade/stats/{language}")
 def game_stats(language: Language, db: Session = Depends(get_db), user: Identity = Depends(current_user)):
     require_arcade(language)
-    return arcade.stats(db, language, user_id=user.id)
+    return {**arcade.stats(db, language, user_id=user.id), 'daily': daily_arcade.summary(db, user.id, language)}
+
+
+@router.post('/arcade/daily/{language}')
+def daily_challenge(language: Language, db: Session = Depends(get_db), user: Identity = Depends(current_user)):
+    require_arcade(language)
+    return daily_arcade.start(db, user.id, language)
 
 @router.post("/arcade/start")
 def start_game(request: StartGame, db: Session = Depends(get_db), user: Identity = Depends(current_user)):

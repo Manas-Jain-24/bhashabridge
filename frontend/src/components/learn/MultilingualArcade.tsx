@@ -6,6 +6,7 @@ import { triggerConfetti } from '../../utils/confetti';
 import { SoundEffectsManager } from '../../utils/soundEffects';
 import { speech } from '../../utils/speechEngine';
 import { ArcadeRound, type AnsweredTurn, type RoundProgress } from './ArcadeRound';
+import { DailyChallenge } from './DailyChallenge';
 import { FoundationsCourse } from './FoundationsCourse';
 import './arcade.css';
 
@@ -20,6 +21,13 @@ const difficulties = {beginner: 'Beginner', intermediate: 'Intermediate', advanc
 const topics = {all: 'All topics', daily: 'Daily life', places: 'Places', people: 'People', objects: 'Objects', nature: 'Nature', numbers: 'Numbers'} as const;
 const initialProgress: RoundProgress = {streak: 0, bestStreak: 0, xp: 0, mistakes: []};
 const arcadeSound = new SoundEffectsManager();
+
+function savedProgress(value: GameSession): RoundProgress | undefined {
+  return value.progress && {
+    streak: value.progress.streak, bestStreak: value.progress.best_streak,
+    xp: value.progress.xp, mistakes: value.progress.mistakes,
+  };
+}
 
 interface SubmittedAnswer {
   question: GameQuestion;
@@ -57,16 +65,17 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
   const available = languageStats?.available_by_difficulty[difficulty];
   const due = languageStats?.review_due[difficulty];
   const dueCount = Object.values(due ?? {}).reduce((sum, count) => sum + count, 0);
-  const personalBest = !!run && bestBeforeRound !== null && run.score > bestBeforeRound;
+  const personalBest = !!run && run.mode !== 'daily' && bestBeforeRound !== null && run.score > bestBeforeRound;
 
   const saveAnswerView = (value: GameSession, submitted: SubmittedAnswer) => {
     const feedback = value.feedback;
     if (!feedback || feedback.question_id !== submitted.question.id) return false;
-    const streak = feedback.correct ? progress.streak + 1 : 0;
+    const snapshot = savedProgress(value);
+    const streak = snapshot?.streak ?? (feedback.correct ? progress.streak + 1 : 0);
     const xp = feedback.recorded_xp_awarded ?? feedback.xp_awarded;
     const completionXp = feedback.recorded_completion_xp ?? feedback.completion_xp ?? 0;
     const savedFeedback = {...feedback, xp_awarded: xp, completion_xp: completionXp};
-    setProgress({
+    setProgress(snapshot ?? {
       streak,
       bestStreak: Math.max(streak, progress.bestStreak),
       xp: progress.xp + xp + completionXp,
@@ -91,7 +100,11 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
 
   const syncExpiredRound = useEffectEvent((value: GameSession) => {
     updateClock(value);
-    if (!unconfirmed || !saveAnswerView(value, unconfirmed)) setRun(value);
+    if (!unconfirmed || !saveAnswerView(value, unconfirmed)) {
+      const snapshot = savedProgress(value);
+      if (snapshot) setProgress(snapshot);
+      setRun(value);
+    }
     if (value.done) setUnconfirmed(null);
     setError('');
   });
@@ -164,7 +177,7 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
       const value = await arcadeRequest<GameSession>(path, body, controller.signal);
       if (controller.signal.aborted) return;
       setBestBeforeRound(languageStats ? Math.max(languageStats.best_score, run?.score ?? 0) : null);
-      setProgress(initialProgress);
+      setProgress(savedProgress(value) ?? initialProgress);
       setTileIds([]);
       setTurn(null);
       setUnconfirmed(null);
@@ -186,7 +199,7 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
   const answer = async (choiceId?: string) => {
     const question = run?.question;
     if (!run || !question || run.done || turn || request.current || performance.now() >= clockDeadline.current) return;
-    const submitted = unconfirmed ?? {question, choiceId, tileIds: run.mode === 'spell' ? tileIds : undefined};
+    const submitted = unconfirmed ?? {question, choiceId, tileIds: (question.mode ?? run.mode) === 'spell' ? tileIds : undefined};
     const controller = new AbortController();
     request.current = controller;
     setError('');
@@ -207,6 +220,8 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
         if (saveAnswerView(saved, submitted)) return;
         if (saved.done || saved.question?.id !== submitted.question.id) {
           setRun(saved);
+          const snapshot = savedProgress(saved);
+          if (snapshot) setProgress(snapshot);
           setTileIds([]);
           setUnconfirmed(null);
           if (!saved.done) setError('The round moved to a new question.');
@@ -246,17 +261,21 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
   }}>
     {sound ? <Volume2 size={17} aria-hidden="true" /> : <VolumeX size={17} aria-hidden="true" />} Sound {sound ? 'on' : 'off'}
   </button>;
+  const replaySource = run?.replay_of;
+  const mode = run?.mode;
+  const playAgain = replaySource ? () => retryMissed(replaySource)
+    : mode && mode !== 'daily' ? () => start(mode, run?.lesson_id, run?.practice) : undefined;
 
   return <section className="language-arcade" aria-label="Multilingual language arcade">
     {run ? <div className="arcade-active" ref={board}>
       <div className="arcade-active-tools">{soundButton}</div>
-      <ArcadeRound run={run} title={run.replay_of ? 'Mistake replay' : run.lesson_id ? 'Lesson checkpoint' : modes.find(mode => mode.id === run.mode)!.title}
+      <ArcadeRound run={run} title={run.replay_of ? 'Mistake replay' : run.mode === 'daily' ? 'Daily Challenge' : run.lesson_id ? 'Lesson checkpoint' : modes.find(mode => mode.id === run.mode)!.title}
         busy={pending !== null} seconds={seconds} turn={turn} progress={progress} personalBest={personalBest} error={error}
         retryAnswer={!!unconfirmed}
         tileIds={tileIds} onTile={pickTile} onUndo={() => setTileIds(ids => ids.slice(0, -1))} onAnswer={answer}
         onNext={() => { speech.stop(); setTurn(null); setTileIds([]); }}
         onRetryMissed={() => retryMissed(run.session_id)}
-        onReplay={() => run.replay_of ? retryMissed(run.replay_of) : start(run.mode, run.lesson_id, run.practice)}
+        onReplay={playAgain}
         onReview={() => openRound('start', {language: run.language, mode: run.mode, difficulty: run.difficulty, practice: 'review'})}
         onExit={exit} />
     </div> : <>
@@ -293,6 +312,7 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
           {!!languageStats?.badges.length && <p>{languageStats.badges.join(' · ')}</p>}
         </aside>
       </header>
+      <DailyChallenge daily={languageStats?.daily} busy={pending !== null} onStart={() => openRound(`daily/${language}`, {})} />
       <details className="arcade-settings">
         <summary><Settings2 size={17} aria-hidden="true" /><span>Round settings</span><small>{difficulties[difficulty]} · {practice === 'review' ? 'Due reviews' : practice === 'new' ? 'Fresh round' : 'Mixed practice'}</small></summary>
         <div className="arcade-settings-fields">

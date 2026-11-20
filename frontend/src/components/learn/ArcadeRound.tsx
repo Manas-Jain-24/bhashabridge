@@ -33,7 +33,7 @@ interface ArcadeRoundProps {
   onAnswer: (choiceId?: string) => void;
   onNext: () => void;
   onRetryMissed: () => void;
-  onReplay: () => void;
+  onReplay?: () => void;
   onReview: () => void;
   onExit: () => void;
 }
@@ -47,7 +47,8 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
   const question = turn?.question ?? run.question;
   const feedback = turn?.feedback;
   const spec = languages[run.language];
-  const spelling = run.mode === 'spell';
+  const mode = question?.mode ?? run.mode;
+  const spelling = mode === 'spell';
   const sprint = run.mode === 'sprint' && !run.replay_of;
   const missedCount = progress.mistakes.length;
   const finished = run.done && !turn;
@@ -94,6 +95,10 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
 
   const meter = `${run.answered} of ${run.total} answered`;
   const percent = run.answered / Math.max(1, run.total) * 100;
+  const resultNote = run.daily_date ? (run.answered === run.total ? 'Daily result saved.' : 'A new Daily Challenge is available.')
+    : run.replay_of && run.correct === run.total ? 'You corrected every missed item!'
+    : personalBest ? `New ${spec.label} personal best!` : run.lives === 0 ? 'Three misses ended the round.'
+    : expired ? 'Time’s up. Your answers are saved.' : 'Your progress is saved.';
 
   return <section className="arcade-board" aria-label={title} onKeyDown={handleShortcut}>
     <header className="arcade-board-header">
@@ -104,9 +109,9 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
         <span>{spec.label} · {run.difficulty}</span>
         <h2>{title}</h2>
       </div>
-      <div className="arcade-lives" aria-label={`${run.lives} lives remaining`}>
+      {run.mode !== 'daily' && <div className="arcade-lives" aria-label={`${run.lives} lives remaining`}>
         {[0, 1, 2].map(life => <Heart key={life} size={16} data-filled={life < run.lives} aria-hidden="true" />)}
-      </div>
+      </div>}
     </header>
 
     <div className="arcade-hud">
@@ -124,7 +129,7 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
     {finished ? <div className="arcade-result arcade-reveal">
       <div className="arcade-result-icon"><Trophy size={30} aria-hidden="true" /></div>
       <h3 ref={resultRef} tabIndex={-1}>Round complete</h3>
-      <p>{run.replay_of && run.correct === run.total ? 'You corrected every missed item!' : personalBest ? `New ${spec.label} personal best!` : run.lives === 0 ? 'Three misses ended the round.' : seconds === 0 ? 'Time’s up. Your answers are saved.' : 'Your progress is saved.'}</p>
+      <p>{resultNote}</p>
       <dl className="arcade-result-stats">
         <div><dt>Correct</dt><dd>{run.correct}/{run.answered}</dd></div>
         <div><dt>Best streak</dt><dd>{progress.bestStreak}</dd></div>
@@ -134,8 +139,8 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
         {missedCount > 0 && <button className="arcade-primary-button" onClick={onRetryMissed} disabled={busy}>
           <RotateCcw size={17} aria-hidden="true" /> Retry {missedCount} missed {missedCount === 1 ? 'item' : 'items'}
         </button>}
-        <button className={missedCount ? 'arcade-quiet-button' : 'arcade-primary-button'} onClick={onReplay} disabled={busy}>Play again</button>
-        {!run.lesson_id && missedCount > 0 && <button className="arcade-quiet-button" onClick={onReview} disabled={busy}>
+        {onReplay && <button className={missedCount ? 'arcade-quiet-button' : 'arcade-primary-button'} onClick={onReplay} disabled={busy}>Play again</button>}
+        {run.mode !== 'daily' && !run.lesson_id && missedCount > 0 && <button className="arcade-quiet-button" onClick={onReview} disabled={busy}>
           <ListChecks size={17} aria-hidden="true" /> Practice due reviews
         </button>}
       </div>
@@ -151,7 +156,7 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
       </details>}
     </div> : question && <div className="arcade-question" key={question.id}>
       <div className="arcade-prompt">
-        <p>{spelling ? 'Build the Roman spelling' : run.mode === 'meaning' ? `Find the ${spec.label} meaning` : 'Choose the native spelling'}</p>
+        <p>{spelling ? 'Build the Roman spelling' : mode === 'meaning' ? `Find the ${spec.label} meaning` : 'Choose the native spelling'}</p>
         <h3 ref={promptRef} tabIndex={-1} lang={spelling ? spec.iso : undefined} className={spelling ? 'font-devanagari' : ''}>{question.prompt}</h3>
       </div>
       {spelling ? <div className="arcade-spelling">

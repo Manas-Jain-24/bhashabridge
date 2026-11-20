@@ -5,7 +5,7 @@ import math
 import random
 import uuid
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -56,31 +56,32 @@ def question_record(language, row):
     return hashlib.sha256(f"{language}:{row['native']}:{row['prompt']}".encode()).hexdigest()[:24]
 
 
-def make_questions(language, mode, limit=10, difficulty='advanced', topic='all', entries=None, distractors=None, *, exclude_records=()):
+def make_questions(language, mode, limit=10, difficulty='advanced', topic='all', entries=None, distractors=None, *, exclude_records=(), rng=None):
+    rng = rng or RNG
     rows = entries if entries is not None else bank(language, mode, difficulty, topic)
-    if len(rows) < 4:
+    if distractors is None and len(rows) < 4:
         raise HTTPException(503, "Game data is unavailable. Run scripts/expand_datasets.py first.")
     questions = []
     pool = [row for row in rows if question_record(language, row) not in exclude_records] if exclude_records else rows
     if mode != 'spell':
         candidates = [(normalize_source(row['native']), row['native'], row.get('aliases', ()))
                       for row in (distractors if distractors is not None else rows)]
-    for row in RNG.sample(pool, len(pool)):
+    for row in rng.sample(pool, len(pool)):
         if len(questions) == limit:
             break
         record = question_record(language, row)
         question = {"id": record, "reference": row["native"], "roman": row["roman"], "source": row["source"], "record": record, 'difficulty':difficulty}
         if mode == "spell":
             tiles = list(row["roman"])
-            RNG.shuffle(tiles)
+            rng.shuffle(tiles)
             question.update(prompt=row["native"], tiles=tiles, expected_spellings=row.get("aliases", [row["roman"]]))
         else:
             correct_native = normalize_source(row['native'])
             alternatives = list({key: native for key, native, aliases in candidates
                                  if key != correct_native and row['prompt'] not in aliases}.values())
             if len(alternatives) < 3: continue
-            choices = [row["native"]] + RNG.sample(alternatives, 3)
-            RNG.shuffle(choices)
+            choices = [row["native"]] + rng.sample(alternatives, 3)
+            rng.shuffle(choices)
             options = [{"id": str(i), "text": text} for i, text in enumerate(choices)]
             question.update(prompt=row["prompt"], options=options, answer=str(choices.index(row["native"])))
         questions.append(question)
@@ -89,7 +90,19 @@ def make_questions(language, mode, limit=10, difficulty='advanced', topic='all',
 
 def public_question(question, mode):
     # Explicit allow-list: expected spelling and answer IDs are never sent early.
-    return {key: question[key] for key in ("id", "prompt", "options", "tiles", "source") if key in question}
+    return {key: question[key] for key in ("id", "prompt", "options", "tiles", "source", "mode") if key in question}
+
+
+def daily_progress(answers):
+    streak = best = xp = 0
+    mistakes = []
+    for answer in answers:
+        streak = streak + 1 if answer['correct'] else 0
+        best = max(best, streak)
+        xp += answer['xp_awarded']
+        if not answer['correct']:
+            mistakes.append(answer)
+    return {'streak': streak, 'best_streak': best, 'xp': xp, 'mistakes': mistakes}
 
 
 def session_view(session, state, *, include_feedback=False):
@@ -98,11 +111,13 @@ def session_view(session, state, *, include_feedback=False):
     index = session.answer_count
     return {"session_id": session.id, "language": session.language, "mode": session.mode,
             "score": session.score, "correct": session.correct_count, "answered": index,
-            "total": len(state["questions"]), "lives": max(0, 3 - (index - session.correct_count)),
+            "total": len(state["questions"]), "lives": 3 if session.mode == 'daily' else max(0, 3 - (index - session.correct_count)),
             "remaining_seconds": math.ceil(remaining / 1000), "remaining_ms": remaining, "done": done,
             **({"feedback": state["last"]} if include_feedback and state.get("last") else {}),
             'difficulty':state.get('difficulty','advanced'), 'practice':state.get('practice','mixed'), 'lesson_id':state.get('lesson_id'),
             'replay_of': state.get('replay_of'),
+            **({'daily_date': state.get('daily_date'), 'progress': daily_progress(state.get('answers', ()))}
+               if session.mode == 'daily' else {}),
             "question": None if done or index >= len(state["questions"]) else public_question(state["questions"][index], session.mode)}
 
 
@@ -134,15 +149,20 @@ def start_session(db, language, mode, difficulty='advanced', topic='all', practi
     return create_session(db, user_id, language, mode, questions, difficulty, practice, lesson_id=lesson_id)
 
 
-def create_session(db, user_id, language, mode, questions, difficulty, practice, *, lesson_id=None, replay_of=None):
+def create_session(db, user_id, language, mode, questions, difficulty, practice, *, lesson_id=None, replay_of=None,
+                   daily_date=None, session_id=None):
     if not questions: raise HTTPException(503, "No unambiguous questions are available.")
     now = now_utc()
     state = {'questions': questions, 'last': None, 'missed': [], 'difficulty': difficulty,
              'practice': practice, 'lesson_id': lesson_id, 'replay_of': replay_of}
-    session = ArcadeSession(id=str(uuid.uuid4()), user_id=user_id, language=language, mode=mode,
+    expires_at = now + timedelta(seconds=60 if mode == 'sprint' and not replay_of else 900)
+    if daily_date is not None:
+        state['daily_date'] = daily_date.isoformat()
+        expires_at = datetime.combine(daily_date + timedelta(days=1), time.min)
+    session = ArcadeSession(id=session_id or str(uuid.uuid4()), user_id=user_id, language=language, mode=mode,
         state_json=json.dumps(state, ensure_ascii=False),
         score=0, correct_count=0, answer_count=0, started_at=now,
-        expires_at=now + timedelta(seconds=60 if mode == "sprint" and not replay_of else 900))
+        expires_at=expires_at)
     db.add(session); db.commit()
     return session_view(session, state)
 
@@ -173,12 +193,12 @@ def retry_missed(db, session_id, user_id=1):
                           state.get('difficulty', 'advanced'), 'review', replay_of=session.id)
 
 
-def update_review(db, session, question, correct):
+def update_review(db, session, mode, question, correct):
     user_id = session.user_id
-    review=db.query(ArcadeReview).filter_by(user_id=user_id,language=session.language,mode=session.mode,record=question['record']).first()
+    review=db.query(ArcadeReview).filter_by(user_id=user_id,language=session.language,mode=mode,record=question['record']).first()
     now=now_utc()
     if review is None:
-        review=ArcadeReview(user_id=user_id,language=session.language,mode=session.mode,record=question['record'],
+        review=ArcadeReview(user_id=user_id,language=session.language,mode=mode,record=question['record'],
             question_json=json.dumps(question,ensure_ascii=False),correct_streak=0,mistakes=0,due_at=now,updated_at=now)
         db.add(review)
     if correct:
@@ -211,8 +231,9 @@ def submit_answer(db, request, user_id=1):
     view = session_view(session, state)
     if view["done"]: raise HTTPException(409, "This session is finished or expired. Start a new game.")
     question = state["questions"][session.answer_count]
+    mode = question.get('mode', session.mode)
     if request.question_id != question["id"]: raise HTTPException(409, "This is not the current question.")
-    if session.mode == "spell":
+    if mode == "spell":
         indexes = request.tile_ids
         if indexes is None or request.choice_id is not None or len(indexes) != len(question["tiles"]) or set(indexes) != set(range(len(question["tiles"]))):
             raise HTTPException(422, "Use each spelling tile exactly once.")
@@ -237,15 +258,16 @@ def submit_answer(db, request, user_id=1):
                 return replay_answer(session, state)
             raise HTTPException(409, 'This session expired or moved to another question.')
         db.refresh(session)
-        update_review(db,session,question,correct)
+        update_review(db,session,mode,question,correct)
         if correct:
-            key = f"arcade:{session.language}:{session.mode}:{question['record']}:{now_utc().date()}"
+            key = f"arcade:{session.language}:{mode}:{question['record']}:{now_utc().date()}"
             if record_activity(db, key, "arcade_" + session.language, xp=5, user_id=user_id): xp = 5
             session.correct_count += 1
             session.score += 100
         else:
             state.setdefault('missed', []).append(question['id'])
-        if session.answer_count >= len(state["questions"]) or session.answer_count - session.correct_count >= 3:
+        ran_out_of_lives = session.mode != 'daily' and session.answer_count - session.correct_count >= 3
+        if session.answer_count >= len(state['questions']) or ran_out_of_lives:
             session.completed_at = now_utc()
         lesson_complete = bool(state.get('lesson_id') and session.answer_count==len(state['questions']) and session.correct_count>=math.ceil(len(state['questions'])*.8))
         completion_xp=0
@@ -254,6 +276,8 @@ def submit_answer(db, request, user_id=1):
         state["last"] = {"question_id": question["id"], "correct": correct, "choice_id": request.choice_id,
                           "reference": question["reference"], "roman": question["roman"], "xp_awarded": xp,
                           'lesson_completed':lesson_complete,'completion_xp':completion_xp}
+        if session.mode == 'daily':
+            state.setdefault('answers', []).append(state['last'])
         session.state_json = json.dumps(state, ensure_ascii=False)
         db.commit()
     except IntegrityError:
@@ -265,7 +289,7 @@ def submit_answer(db, request, user_id=1):
 def stats(db, language, user_id=1):
     events = db.query(LearningActivity).filter_by(user_id=user_id, kind="arcade_" + language).all()
     xp = sum(e.xp_awarded for e in events)
-    best = db.query(func.max(ArcadeSession.score)).filter_by(user_id=user_id, language=language).scalar() or 0
+    best = db.query(func.max(ArcadeSession.score)).filter_by(user_id=user_id, language=language).filter(ArcadeSession.mode != 'daily').scalar() or 0
     reviews=db.query(ArcadeReview).filter_by(user_id=user_id,language=language).all()
     due={level:{mode:0 for mode in MODES} for level in ('beginner','intermediate','advanced')}
     for review in reviews:

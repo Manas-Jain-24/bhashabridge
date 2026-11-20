@@ -56,6 +56,10 @@ def test_two_users_cannot_access_sessions_reports_or_progress(client, db_session
     assert first.json()['feedback']['xp_awarded'] == 5
     assert again.json()['feedback']['xp_awarded'] == 0
     assert other.get('/api/arcade/stats/bengali').json()['xp'] == 0
+    alice_daily = client.post('/api/arcade/daily/bengali').json()
+    bob_daily = other.post('/api/arcade/daily/bengali').json()
+    assert alice_daily['session_id'] != bob_daily['session_id'] and alice_daily['question'] == bob_daily['question']
+    assert other.get('/api/arcade/session/' + alice_daily['session_id']).status_code == 404
 
 
 def test_review_requires_role_attestation_and_version_without_promoting_memory(client, db_session):

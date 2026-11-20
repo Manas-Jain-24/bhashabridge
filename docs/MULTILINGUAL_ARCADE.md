@@ -1,6 +1,6 @@
 # Multilingual arcade and dataset expansion
 
-The Learn & Play Hub now has two distinct choices: the new corpus-powered Language Arcade, and the existing Hindi–Marathi course. The arcade supports Bengali, Hindi and Marathi through four modes: Word Match, Roman Spelling Builder, Sentence Match and a 60-second word-match Sprint. It uses official training/teaching records; it does not advertise corpus examples as curated conversational lessons or dictionary definitions.
+The Learn & Play Hub offers the Language Arcade and the Hindi–Marathi course. Word Match, Spelling Builder, Meaning Match and the 60-second Sprint support Bengali, Hindi, Kannada and Marathi at beginner level. The higher difficulty levels use corpus examples where available.
 
 ## Content and progress
 
@@ -9,11 +9,17 @@ The Learn & Play Hub now has two distinct choices: the new corpus-powered Langua
 - Transliteration training: 328,023 deduplicated pairs, compared with the earlier 221,040 training records. Bengali contributes 90,293 Roman/native pairs. The new validation and test splits contain 7,497 and 7,500 native-word groups with all accepted Roman aliases.
 - Translation benchmark: 1,012 separate FLORES-200 devtest aligned rows, excluded from game content. Legacy benchmark files remain unchanged.
 
-Each correct answer earns 100 game points and up to 5 XP. XP is awarded once per language/mode/example/UTC day. Replaying an answer or restarting a session cannot award it twice. Score is separate from XP. Three mistakes end a round. Normal rounds have ten questions; sprint rounds have up to sixty and expire after sixty server-measured seconds. Language levels rise every 100 arcade XP; badges unlock at 10, 50 and 200 rewarded answers. Shared account XP is also updated, while existing Marathi milestones remain tied to that course.
+Each correct answer earns 100 game points and up to 5 XP. XP is awarded once per language, game mode, example and UTC day. Three mistakes end a standard round. Standard rounds have up to ten questions. Sprint rounds have up to sixty and expire after sixty server-measured seconds. Language levels rise every 100 Arcade XP, and badges unlock at 10, 50 and 200 rewarded answers. The Arcade also updates shared account XP.
 
 `arcade_sessions` stores private question snapshots and server-owned scores. Public question responses exclude answer IDs, references and accepted spelling lists. Spelling submissions must use each supplied tile exactly once; other attested variants are accepted if they can be built from the same tiles. Answer retries return the saved feedback with zero additional XP. These are local single-user learning games, not an authenticated competition service.
 
 Bengali transliteration consults unambiguous attested training lexicon spellings before using its experimental fallback. No held-out lexicon records are loaded into that lookup. A separately trained Bengali model now handles unseen Roman words; the older Hindi/Marathi model remains unchanged. See the linked model card for its measured limitations.
+
+## Daily Challenge
+
+The lobby offers five beginner questions per language each day. It mixes word matching, spelling and meaning. Learners finish all five questions and can leave and resume before midnight UTC. A completed challenge saves one score for the account and language. The lobby shows completed dates and scores for the past 14 days. The recap can replay the exact missed items as practice.
+
+For an observed learner session, ask the learner to choose a language and start a Daily Challenge on their own device. Note where they pause, which prompts feel repetitive, and whether they find the missed-item replay. Ask them to leave after one answer and find their way back. Separate observed behavior from what the learner says they would do next time.
 
 ## Reproduction and training
 

@@ -1,12 +1,14 @@
 import {apiFetch} from './http';
 import type { Language } from '../config/languages';
 export type GameMode = 'recognize' | 'spell' | 'meaning' | 'sprint';
+export type RoundMode = GameMode | 'daily';
 export type Difficulty = 'beginner' | 'intermediate' | 'advanced';
 export type Practice = 'mixed' | 'new' | 'review';
-export interface GameQuestion { id: string; prompt: string; source: string; options?: {id: string; text: string}[]; tiles?: string[]; }
+export interface GameQuestion { id: string; prompt: string; source: string; options?: {id: string; text: string}[]; tiles?: string[]; mode?: GameMode; }
 export interface GameFeedback { question_id: string; choice_id?: string | null; correct: boolean; reference: string; roman: string; xp_awarded: number; lesson_completed?: boolean; completion_xp?: number; recorded_xp_awarded?: number; recorded_completion_xp?: number; }
-export interface GameSession { session_id: string; language: Language; mode: GameMode; difficulty: Difficulty; practice: Practice; lesson_id?: string; replay_of?: string | null; score: number; correct: number; answered: number; total: number; lives: number; remaining_seconds: number; remaining_ms?: number; done: boolean; question: GameQuestion | null; feedback?: GameFeedback; }
-export interface ArcadeStats { language: Language; xp: number; level: number; next_level_xp: number; correct_first_awards: number; best_score: number; badges: string[]; available: Record<GameMode, number>; available_by_difficulty: Record<Difficulty, Record<GameMode, number>>; review_due: Record<Difficulty, Record<GameMode,number>>; mastered_items: number; completed_lessons: string[]; topic_counts:Record<string,number>; }
+export interface GameSession { session_id: string; language: Language; mode: RoundMode; difficulty: Difficulty; practice: Practice; lesson_id?: string; replay_of?: string | null; daily_date?: string | null; progress?: {streak: number; best_streak: number; xp: number; mistakes: GameFeedback[]}; score: number; correct: number; answered: number; total: number; lives: number; remaining_seconds: number; remaining_ms?: number; done: boolean; question: GameQuestion | null; feedback?: GameFeedback; }
+export interface DailyChallengeStats { date: string; status: 'new' | 'in_progress' | 'completed'; answered: number; total: number; history_days: number; history: {date: string; correct: number; score: number}[]; }
+export interface ArcadeStats { language: Language; xp: number; level: number; next_level_xp: number; correct_first_awards: number; best_score: number; badges: string[]; available: Record<GameMode, number>; available_by_difficulty: Record<Difficulty, Record<GameMode, number>>; review_due: Record<Difficulty, Record<GameMode,number>>; mastered_items: number; completed_lessons: string[]; topic_counts:Record<string,number>; daily?: DailyChallengeStats; }
 export async function arcadeRequest<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
   const controller = new AbortController();
   const cancel = () => controller.abort();

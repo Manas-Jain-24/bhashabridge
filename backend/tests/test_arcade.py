@@ -1,13 +1,13 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from threading import Barrier, local
 from types import SimpleNamespace
 import pytest
 from sqlalchemy.orm import Session
 from app.models.entities import ArcadeReview, ArcadeSession
 from app.services.activity import now_utc
-from app.services.gamification import arcade
+from app.services.gamification import arcade, daily_arcade
 
 
 def private_question(db, run):
@@ -199,6 +199,97 @@ def test_concurrent_submissions_record_only_one_mistake(test_engine, db_session,
     assert first['answered'] == second['answered'] == 1
     assert first['feedback']['choice_id'] == second['feedback']['choice_id']
     assert db_session.query(ArcadeReview).one().mistakes == 1
+
+
+def test_daily_challenge_resumes_and_records_one_completed_result(client, db_session, monkeypatch):
+    clock = datetime(2026, 11, 20, 23, 0)
+    monkeypatch.setattr(arcade, 'now_utc', lambda: clock)
+    path = '/api/arcade/daily/kannada'
+    started = client.post(path).json()
+    run = started
+    assert run['daily_date'] == '2026-11-20' and run['total'] == 5 and run['remaining_seconds'] == 3600
+    missed = []
+    modes = []
+    for index in range(5):
+        db_session.expire_all()
+        private = private_question(db_session, run)
+        modes.append(run['question']['mode'])
+        payload = correct_payload(private)
+        if index >= 2:
+            missed.append(private['id'])
+            payload = {'choice_id': next(option['id'] for option in private['options'] if option['id'] != private['answer'])}
+        body = {'session_id': run['session_id'], 'question_id': private['id'], **payload}
+        run = client.post('/api/arcade/answer', json=body).json()
+        assert run['done'] is (index == 4)
+        if index == 1:
+            resumed = client.post(path).json()
+            assert resumed['session_id'] == started['session_id'] and resumed['answered'] == 2
+            assert resumed['progress'] == {'xp': 10, 'streak': 2, 'best_streak': 2, 'mistakes': []}
+    assert tuple(modes) == daily_arcade.QUESTION_MODES
+    recap = client.post(path).json()
+    assert recap['done'] and recap['score'] == 200 and recap['progress']['xp'] == 10
+    assert [item['question_id'] for item in recap['progress']['mistakes']] == missed
+    stats = client.get('/api/arcade/stats/kannada').json()
+    assert stats['daily']['history'] == [{'date': '2026-11-20', 'correct': 2, 'score': 200}]
+    assert stats['daily']['status'] == 'completed' and stats['best_score'] == 0
+
+    retry = client.post(f"/api/arcade/session/{recap['session_id']}/retry-missed").json()
+    assert retry['total'] == 3 and retry['daily_date'] is None
+    assert retry['question']['id'] == missed[0] and retry['question']['mode'] == 'meaning'
+    assert client.get('/api/arcade/stats/kannada').json()['daily']['history'] == stats['daily']['history']
+    unfinished = client.post('/api/arcade/daily/hindi').json()
+
+    clock += timedelta(hours=1)
+    expired = client.get(f"/api/arcade/session/{unfinished['session_id']}").json()
+    assert expired['done'] and expired['answered'] == 0
+    tomorrow = client.post(path).json()
+    assert tomorrow['session_id'] != started['session_id'] and tomorrow['daily_date'] == '2026-11-21'
+    assert client.get('/api/arcade/stats/kannada').json()['daily']['history'] == stats['daily']['history']
+    assert not client.get('/api/arcade/stats/hindi').json()['daily']['history']
+
+
+def test_daily_decks_use_five_distinct_words_in_each_language():
+    day = datetime(2026, 11, 20).date()
+    for language in ('hindi', 'marathi', 'bengali', 'kannada'):
+        result = daily_arcade.deck(language, day)
+        assert result == daily_arcade.deck(language, day)
+        assert len({question['reference'] for question in result}) == 5
+
+
+def test_two_simultaneous_daily_starts_share_one_round(test_engine, db_session, monkeypatch):
+    rendezvous = Barrier(2, timeout=10)
+    create = arcade.create_session
+
+    def synchronized_create(*args, **kwargs):
+        rendezvous.wait()
+        return create(*args, **kwargs)
+
+    def start(_):
+        with Session(test_engine) as db:
+            return daily_arcade.start(db, 1, 'bengali')
+
+    monkeypatch.setattr(arcade, 'create_session', synchronized_create)
+    with ThreadPoolExecutor(2) as workers:
+        first, second = workers.map(start, range(2))
+    assert first['session_id'] == second['session_id']
+    assert db_session.query(ArcadeSession).filter_by(mode='daily').count() == 1
+
+
+def test_daily_challenge_finishes_after_five_misses(client, db_session):
+    run = client.post('/api/arcade/daily/marathi').json()
+    for index in range(5):
+        db_session.expire_all()
+        question = private_question(db_session, run)
+        if question['mode'] == 'spell':
+            tiles = correct_payload(question)['tile_ids']
+            different = next(index for index, tile in enumerate(tiles) if question['tiles'][tile] != question['tiles'][tiles[0]])
+            tiles[0], tiles[different] = tiles[different], tiles[0]
+            payload = {'tile_ids': tiles}
+        else:
+            payload = {'choice_id': next(option['id'] for option in question['options'] if option['id'] != question['answer'])}
+        run = client.post('/api/arcade/answer', json={'session_id': run['session_id'], 'question_id': question['id'], **payload}).json()
+        assert not run['feedback']['correct'] and run['done'] is (index == 4)
+    assert run['answered'] == 5 and len(run['progress']['mistakes']) == 5
 
 
 def test_forged_question_and_language_rejected(client):

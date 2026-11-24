@@ -1,4 +1,5 @@
 from app.core.languages import LANGUAGES, check_source_script, check_translation_pair
+from unicodedata import normalize
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from app.models.database import get_db
@@ -34,7 +35,8 @@ def analyze_sync(request: AnalyzeRequest, db: Session):
     # A shared word such as घर or nahi is not evidence to override an explicit
     # source selector. Heuristic detection is used only when the caller asks for it.
     detected_language = inferred_lang if request.source_language == 'auto' else request.source_language
-    normalized = language_detector.normalize(clean_input, language=detected_language)
+    normalized = normalize("NFC", clean_input if detected_language == 'bengali'
+                           else language_detector.normalize(clean_input, language=detected_language))
     targets = LANGUAGES[detected_language]['translation_targets']
     target_lang = request.target_language
     if 'target_language' not in request.model_fields_set and target_lang not in targets:

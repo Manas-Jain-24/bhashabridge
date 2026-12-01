@@ -7,6 +7,7 @@ import { SoundEffectsManager } from '../../utils/soundEffects';
 import { speech } from '../../utils/speechEngine';
 import { ArcadeRound, type AnsweredTurn, type RoundProgress } from './ArcadeRound';
 import { DailyChallenge } from './DailyChallenge';
+import { WeeklyCup } from './WeeklyCup';
 import { FoundationsCourse } from './FoundationsCourse';
 import './arcade.css';
 
@@ -62,10 +63,12 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
 
   const spec = languages[language];
   const languageStats = stats?.language === language ? stats : null;
+  const daily = languageStats?.daily;
   const available = languageStats?.available_by_difficulty[difficulty];
   const due = languageStats?.review_due[difficulty];
   const dueCount = Object.values(due ?? {}).reduce((sum, count) => sum + count, 0);
-  const personalBest = !!run && run.mode !== 'daily' && bestBeforeRound !== null && run.score > bestBeforeRound;
+  const personalBest = !!run && run.mode !== 'daily' && run.mode !== 'weekly'
+    && bestBeforeRound !== null && run.score > bestBeforeRound;
 
   const saveAnswerView = (value: GameSession, submitted: SubmittedAnswer) => {
     const feedback = value.feedback;
@@ -122,6 +125,12 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
       .catch((error: Error) => { if (!controller.signal.aborted) setStatsError(error.message); });
     return () => controller.abort();
   }, [language, refresh]);
+
+  useEffect(() => {
+    if (!daily || !Number.isFinite(daily.refresh_after_ms)) return;
+    const timer = window.setTimeout(() => setRefresh(value => value + 1), daily.refresh_after_ms + 250);
+    return () => window.clearTimeout(timer);
+  }, [daily]);
 
   const sessionId = run?.session_id;
   const done = run?.done;
@@ -264,16 +273,24 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
   const replaySource = run?.replay_of;
   const mode = run?.mode;
   const playAgain = replaySource ? () => retryMissed(replaySource)
-    : mode && mode !== 'daily' ? () => start(mode, run?.lesson_id, run?.practice) : undefined;
+    : mode && mode !== 'daily' && mode !== 'weekly' ? () => start(mode, run?.lesson_id, run?.practice) : undefined;
 
   return <section className="language-arcade" aria-label="Multilingual language arcade">
     {run ? <div className="arcade-active" ref={board}>
       <div className="arcade-active-tools">{soundButton}</div>
-      <ArcadeRound run={run} title={run.replay_of ? 'Mistake replay' : run.mode === 'daily' ? 'Daily Challenge' : run.lesson_id ? 'Lesson checkpoint' : modes.find(mode => mode.id === run.mode)!.title}
+      <ArcadeRound run={run} title={run.replay_of ? 'Mistake replay' : run.mode === 'weekly' ? 'Weekly Cup' : run.mode === 'daily' ? 'Daily Challenge' : run.lesson_id ? 'Lesson checkpoint' : modes.find(mode => mode.id === run.mode)!.title}
         busy={pending !== null} seconds={seconds} turn={turn} progress={progress} personalBest={personalBest} error={error}
         retryAnswer={!!unconfirmed}
         tileIds={tileIds} onTile={pickTile} onUndo={() => setTileIds(ids => ids.slice(0, -1))} onAnswer={answer}
-        onNext={() => { speech.stop(); setTurn(null); setTileIds([]); }}
+        onNext={() => {
+          speech.stop();
+          setTurn(null);
+          setTileIds([]);
+          if (run.weekly?.medal) {
+            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) triggerConfetti();
+            if (sound) arcadeSound.playVictoryFanfare();
+          }
+        }}
         onRetryMissed={() => retryMissed(run.session_id)}
         onReplay={playAgain}
         onReview={() => openRound('start', {language: run.language, mode: run.mode, difficulty: run.difficulty, practice: 'review'})}
@@ -312,7 +329,8 @@ export function MultilingualArcade({initialLanguage, onProgressChange}: {initial
           {!!languageStats?.badges.length && <p>{languageStats.badges.join(' · ')}</p>}
         </aside>
       </header>
-      <DailyChallenge daily={languageStats?.daily} busy={pending !== null} onStart={() => openRound(`daily/${language}`, {})} />
+      {languageStats?.weekly && <WeeklyCup cup={languageStats.weekly} busy={pending !== null} onStart={() => openRound(`weekly/${language}`, {})} />}
+      <DailyChallenge daily={daily} busy={pending !== null} onStart={() => openRound(`daily/${language}`, {})} />
       <details className="arcade-settings">
         <summary><Settings2 size={17} aria-hidden="true" /><span>Round settings</span><small>{difficulties[difficulty]} · {practice === 'review' ? 'Due reviews' : practice === 'new' ? 'Fresh round' : 'Mixed practice'}</small></summary>
         <div className="arcade-settings-fields">

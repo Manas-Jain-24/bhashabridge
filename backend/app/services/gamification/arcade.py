@@ -20,6 +20,10 @@ from app.services.translation.corpus import normalize_source
 ROOT = Path(__file__).resolve().parents[4]
 DATA = ROOT / "data/processed/expanded"
 MODES = ("recognize", "spell", "meaning", "sprint")
+CALENDAR_MODES = ('daily', 'weekly')
+WEEKLY_MODES = ('recognize', 'meaning', 'spell')
+WEEKLY_STAGE_SIZE = 3
+WEEKLY_MEDALS = {'gold': 9, 'silver': 7, 'bronze': 5}
 RNG = random.SystemRandom()
 
 
@@ -108,7 +112,7 @@ def public_question(question, mode):
     return {key: question[key] for key in ("id", "prompt", "options", "tiles", "source", "mode") if key in question}
 
 
-def daily_progress(answers):
+def saved_progress(answers):
     streak = best = xp = 0
     mistakes = []
     for answer in answers:
@@ -120,19 +124,41 @@ def daily_progress(answers):
     return {'streak': streak, 'best_streak': best, 'xp': xp, 'mistakes': mistakes}
 
 
+def weekly_medal(correct):
+    return next((name for name, minimum in WEEKLY_MEDALS.items() if correct >= minimum), None)
+
+
+def weekly_stages(state):
+    answers = state.get('answers', ())
+    stages = []
+    for index, mode in enumerate(WEEKLY_MODES):
+        offset = index * WEEKLY_STAGE_SIZE
+        stage_answers = answers[offset:offset + WEEKLY_STAGE_SIZE]
+        stages.append({'mode': mode, 'total': WEEKLY_STAGE_SIZE, 'answered': len(stage_answers),
+                       'correct': sum(answer['correct'] for answer in stage_answers)})
+    return stages
+
+
 def session_view(session, state, *, include_feedback=False):
     remaining = max(0, math.ceil((session.expires_at - now_utc()).total_seconds() * 1000))
     done = session.completed_at is not None or remaining == 0
     index = session.answer_count
+    period = {}
+    if session.mode in CALENDAR_MODES:
+        period['progress'] = saved_progress(state.get('answers', ()))
+    if session.mode == 'daily':
+        period['daily_date'] = state.get('daily_date')
+    if state.get('weekly_start'):
+        medal = weekly_medal(session.correct_count) if session.completed_at is not None else None
+        period['weekly'] = {'start': state['weekly_start'], 'stages': weekly_stages(state), 'medal': medal}
     return {"session_id": session.id, "language": session.language, "mode": session.mode,
             "score": session.score, "correct": session.correct_count, "answered": index,
-            "total": len(state["questions"]), "lives": 3 if session.mode == 'daily' else max(0, 3 - (index - session.correct_count)),
+            "total": len(state["questions"]), "lives": 3 if session.mode in CALENDAR_MODES else max(0, 3 - (index - session.correct_count)),
             "remaining_seconds": math.ceil(remaining / 1000), "remaining_ms": remaining, "done": done,
             **({"feedback": state["last"]} if include_feedback and state.get("last") else {}),
             'difficulty':state.get('difficulty','advanced'), 'practice':state.get('practice','mixed'), 'lesson_id':state.get('lesson_id'),
             'replay_of': state.get('replay_of'),
-            **({'daily_date': state.get('daily_date'), 'progress': daily_progress(state.get('answers', ()))}
-               if session.mode == 'daily' else {}),
+            **period,
             "question": None if done or index >= len(state["questions"]) else public_question(state["questions"][index], session.mode)}
 
 
@@ -165,7 +191,7 @@ def start_session(db, language, mode, difficulty='advanced', topic='all', practi
 
 
 def create_session(db, user_id, language, mode, questions, difficulty, practice, *, lesson_id=None, replay_of=None,
-                   daily_date=None, session_id=None):
+                   daily_date=None, weekly_start=None, session_id=None):
     if not questions: raise HTTPException(503, "No unambiguous questions are available.")
     now = now_utc()
     state = {'questions': questions, 'last': None, 'missed': [], 'difficulty': difficulty,
@@ -174,12 +200,29 @@ def create_session(db, user_id, language, mode, questions, difficulty, practice,
     if daily_date is not None:
         state['daily_date'] = daily_date.isoformat()
         expires_at = datetime.combine(daily_date + timedelta(days=1), time.min)
+    elif weekly_start is not None:
+        state['weekly_start'] = weekly_start.isoformat()
+        expires_at = datetime.combine(weekly_start + timedelta(weeks=1), time.min)
     session = ArcadeSession(id=session_id or str(uuid.uuid4()), user_id=user_id, language=language, mode=mode,
         state_json=json.dumps(state, ensure_ascii=False),
         score=0, correct_count=0, answer_count=0, started_at=now,
         expires_at=expires_at)
     db.add(session); db.commit()
     return session_view(session, state)
+
+
+def resume_calendar_round(db, user_id, language, mode, identifier, build_questions, **period):
+    session = db.get(ArcadeSession, identifier)
+    if session is None:
+        try:
+            return create_session(db, user_id, language, mode, build_questions(), 'beginner', 'new',
+                                  session_id=identifier, **period)
+        except IntegrityError:
+            db.rollback()
+            session = db.get(ArcadeSession, identifier)
+            if session is None:
+                raise
+    return session_view(session, json.loads(session.state_json))
 
 
 def retry_missed(db, session_id, user_id=1):
@@ -281,7 +324,7 @@ def submit_answer(db, request, user_id=1):
             session.score += 100
         else:
             state.setdefault('missed', []).append(question['id'])
-        ran_out_of_lives = session.mode != 'daily' and session.answer_count - session.correct_count >= 3
+        ran_out_of_lives = session.mode not in CALENDAR_MODES and session.answer_count - session.correct_count >= 3
         if session.answer_count >= len(state['questions']) or ran_out_of_lives:
             session.completed_at = now_utc()
         lesson_complete = bool(state.get('lesson_id') and session.answer_count==len(state['questions']) and session.correct_count>=math.ceil(len(state['questions'])*.8))
@@ -291,7 +334,7 @@ def submit_answer(db, request, user_id=1):
         state["last"] = {"question_id": question["id"], "correct": correct, "choice_id": request.choice_id,
                           "reference": question["reference"], "roman": question["roman"], "xp_awarded": xp,
                           'lesson_completed':lesson_complete,'completion_xp':completion_xp}
-        if session.mode == 'daily':
+        if session.mode in CALENDAR_MODES:
             state.setdefault('answers', []).append(state['last'])
         session.state_json = json.dumps(state, ensure_ascii=False)
         db.commit()
@@ -304,7 +347,8 @@ def submit_answer(db, request, user_id=1):
 def stats(db, language, user_id=1):
     events = db.query(LearningActivity).filter_by(user_id=user_id, kind="arcade_" + language).all()
     xp = sum(e.xp_awarded for e in events)
-    best = db.query(func.max(ArcadeSession.score)).filter_by(user_id=user_id, language=language).filter(ArcadeSession.mode != 'daily').scalar() or 0
+    best = db.query(func.max(ArcadeSession.score)).filter_by(user_id=user_id, language=language).filter(
+        ArcadeSession.mode.not_in(CALENDAR_MODES)).scalar() or 0
     reviews=db.query(ArcadeReview).filter_by(user_id=user_id,language=language).all()
     due={level:{mode:0 for mode in MODES} for level in ('beginner','intermediate','advanced')}
     for review in reviews:

@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, Flame, Heart, ListChecks, RotateCcw, Time
 import { languages } from '../../config/languages';
 import type { GameFeedback, GameQuestion, GameSession } from '../../services/arcade';
 import { speech } from '../../utils/speechEngine';
+import { CupMedalLabel, CupStages, cupStageName } from './WeeklyCup';
 
 export interface AnsweredTurn {
   question: GameQuestion;
@@ -95,7 +96,10 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
 
   const meter = `${run.answered} of ${run.total} answered`;
   const percent = run.answered / Math.max(1, run.total) * 100;
-  const resultNote = run.daily_date ? (run.answered === run.total ? 'Daily result saved.' : 'A new Daily Challenge is available.')
+  const currentStage = run.weekly?.stages.find(stage => stage.mode === mode);
+  const nextStage = turn && run.weekly?.stages.find(stage => stage.mode === run.question?.mode && stage.mode !== mode);
+  const resultNote = run.weekly ? (run.answered === run.total ? 'Cup result saved.' : 'This Cup has ended. A new Cup is available in the lobby.')
+    : run.daily_date ? (run.answered === run.total ? 'Daily result saved.' : 'A new Daily Challenge is available.')
     : run.replay_of && run.correct === run.total ? 'You corrected every missed item!'
     : personalBest ? `New ${spec.label} personal best!` : run.lives === 0 ? 'Three misses ended the round.'
     : expired ? 'Time’s up. Your answers are saved.' : 'Your progress is saved.';
@@ -109,7 +113,7 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
         <span>{spec.label} · {run.difficulty}</span>
         <h2>{title}</h2>
       </div>
-      {run.mode !== 'daily' && <div className="arcade-lives" aria-label={`${run.lives} lives remaining`}>
+      {run.mode !== 'daily' && run.mode !== 'weekly' && <div className="arcade-lives" aria-label={`${run.lives} lives remaining`}>
         {[0, 1, 2].map(life => <Heart key={life} size={16} data-filled={life < run.lives} aria-hidden="true" />)}
       </div>}
     </header>
@@ -125,10 +129,14 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
         <progress aria-label="Round progress" max={100} value={percent} />
       </div>
     </div>
+    {run.weekly && <div className="arcade-cup-board-stages">
+      <CupStages stages={run.weekly.stages} currentMode={currentStage?.mode} results={finished} />
+    </div>}
 
     {finished ? <div className="arcade-result arcade-reveal">
       <div className="arcade-result-icon"><Trophy size={30} aria-hidden="true" /></div>
       <h3 ref={resultRef} tabIndex={-1}>Round complete</h3>
+      {run.weekly?.medal && <CupMedalLabel medal={run.weekly.medal} />}
       <p>{resultNote}</p>
       <dl className="arcade-result-stats">
         <div><dt>Correct</dt><dd>{run.correct}/{run.answered}</dd></div>
@@ -140,7 +148,7 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
           <RotateCcw size={17} aria-hidden="true" /> Retry {missedCount} missed {missedCount === 1 ? 'item' : 'items'}
         </button>}
         {onReplay && <button className={missedCount ? 'arcade-quiet-button' : 'arcade-primary-button'} onClick={onReplay} disabled={busy}>Play again</button>}
-        {run.mode !== 'daily' && !run.lesson_id && missedCount > 0 && <button className="arcade-quiet-button" onClick={onReview} disabled={busy}>
+        {run.mode !== 'daily' && run.mode !== 'weekly' && !run.lesson_id && missedCount > 0 && <button className="arcade-quiet-button" onClick={onReview} disabled={busy}>
           <ListChecks size={17} aria-hidden="true" /> Practice due reviews
         </button>}
       </div>
@@ -191,7 +199,7 @@ export function ArcadeRound({run, title, seconds, busy, turn, progress, personal
             <Volume2 size={17} aria-hidden="true" /> Listen
           </button>
           <button ref={continueRef} className="arcade-primary-button" onClick={onNext}>
-            {run.done ? 'See round result' : 'Next question'} <ArrowRight size={17} aria-hidden="true" />
+            {run.done ? 'See round result' : nextStage ? `Start ${cupStageName(nextStage.mode)}` : 'Next question'} <ArrowRight size={17} aria-hidden="true" />
           </button>
         </div>
       </div>}

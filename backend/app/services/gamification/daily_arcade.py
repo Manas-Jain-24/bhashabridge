@@ -6,7 +6,6 @@ import uuid
 from datetime import datetime, time, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy.exc import IntegrityError
 
 from app.models.entities import ArcadeSession
 from app.services.gamification import arcade
@@ -38,22 +37,23 @@ def deck(language, day):
 
 def start(db, user_id, language):
     day = arcade.now_utc().date()
-    identifier = session_key(user_id, language, day)
-    session = db.get(ArcadeSession, identifier)
-    if session is None:
-        try:
-            return arcade.create_session(db, user_id, language, 'daily', deck(language, day), 'beginner', 'new',
-                                         daily_date=day, session_id=identifier)
-        except IntegrityError:
-            db.rollback()
-            session = db.get(ArcadeSession, identifier)
-            if session is None:
-                raise
-    return arcade.session_view(session, json.loads(session.state_json))
+    result = start_for_day(db, user_id, language, day)
+    if result['remaining_ms'] == 0:
+        today = arcade.now_utc().date()
+        if today != day:
+            return start_for_day(db, user_id, language, today)
+    return result
+
+
+def start_for_day(db, user_id, language, day):
+    return arcade.resume_calendar_round(db, user_id, language, 'daily', session_key(user_id, language, day),
+                                        lambda: deck(language, day), daily_date=day)
 
 
 def summary(db, user_id, language):
-    day = arcade.now_utc().date()
+    now = arcade.now_utc()
+    day = now.date()
+    reset = datetime.combine(day + timedelta(days=1), time.min)
     current = db.get(ArcadeSession, session_key(user_id, language, day))
     earliest_day = day - timedelta(days=HISTORY_DAYS - 1)
     candidates = db.query(ArcadeSession).filter_by(user_id=user_id, language=language, mode='daily').filter(
@@ -65,5 +65,6 @@ def summary(db, user_id, language):
         if recorded_day and earliest_day.isoformat() <= recorded_day <= day.isoformat():
             history.append({'date': recorded_day, 'correct': session.correct_count, 'score': session.score})
     return {'date': day.isoformat(), 'total': len(QUESTION_MODES), 'history_days': HISTORY_DAYS, 'history': history,
+            'refresh_after_ms': int((reset - now).total_seconds() * 1000),
             'status': 'completed' if current and current.completed_at else 'in_progress' if current else 'new',
             'answered': current.answer_count if current else 0}

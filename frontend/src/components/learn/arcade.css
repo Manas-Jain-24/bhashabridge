@@ -151,6 +151,72 @@
 .arcade-daily-history li time { color: var(--arcade-muted); }
 .arcade-daily-history li strong { color: var(--arcade-mint); }
 
+.arcade-cup {
+  --cup-gold: #ffdc9d;
+  border: 1px solid #8b6644;
+  border-radius: 1.25rem;
+  background: radial-gradient(ellipse at 0 0, #54374c, transparent 75%), #261f38;
+  overflow: hidden;
+}
+
+.arcade-cup-intro {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .8rem;
+  padding: 1rem;
+}
+
+.arcade-cup-intro h3 { font-size: clamp(1.28rem, 3vw, 1.65rem); font-weight: 850; }
+.arcade-cup-intro p { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .55rem; color: #e8dceb; font-size: .82rem; }
+.arcade-cup-icon {
+  display: grid;
+  place-items: center;
+  width: 3.1rem;
+  aspect-ratio: 1;
+  border: 1px solid #ffd28a66;
+  border-radius: .9rem;
+  color: var(--cup-gold);
+  background: #ffd28a19;
+}
+.arcade-primary-button.arcade-cup-button { background: var(--cup-gold); border-color: var(--cup-gold); color: #392518; }
+.arcade-primary-button.arcade-cup-button:hover:not(:disabled) { background: #ffedcd; }
+
+.arcade-cup-stages {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .5rem;
+  margin: 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+.arcade-cup-stages li {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-width: 0;
+  padding: .55rem .65rem;
+  border: 1px solid #d5b5ee33;
+  border-radius: .75rem;
+  background: #1c182da8;
+}
+.arcade-cup-stages li[aria-current='step'] { border-color: #f6cd87; background: #473749; }
+.arcade-cup-stages svg { flex-shrink: 0; color: #f6cd87; }
+.arcade-cup-stages strong, .arcade-cup-stages span { display: block; }
+.arcade-cup-stages strong { font-size: .8rem; line-height: 1.25; }
+.arcade-cup-stages span { margin-top: .15rem; color: #d7c8e5; font-size: .72rem; }
+.arcade-cup-board-stages { padding: .7rem 0; background: #222036; border-bottom: 1px solid var(--arcade-border); }
+
+.arcade-cup-targets { display: flex; flex-wrap: wrap; gap: .35rem .95rem; padding: .75rem 1rem; font-size: .73rem; }
+.arcade-cup-targets > span { display: inline-flex; gap: .3rem; align-items: center; }
+.arcade-cup-medal { display: inline-flex; align-items: center; gap: .25rem; font-weight: 750; text-transform: capitalize; }
+.arcade-cup-medal[data-medal='gold'] { color: #ffdc9d; }
+.arcade-cup-medal[data-medal='silver'] { color: #dbedff; }
+.arcade-cup-medal[data-medal='bronze'] { color: #f8b68c; }
+.arcade-cup-history { border-top-color: #ffd28a33; }
+.arcade-cup-history > p { color: #e8dceb; }
+.arcade-cup-history li strong { color: var(--arcade-text); }
+
 .language-arcade progress {
   display: block;
   width: 100%;
@@ -408,6 +474,10 @@
 @media (max-width: 520px) {
   .arcade-daily-main { grid-template-columns: auto minmax(0, 1fr); }
   .arcade-daily-main > button { grid-column: 2; justify-self: start; }
+  .arcade-cup-intro { grid-template-columns: auto minmax(0, 1fr); }
+  .arcade-cup-intro > button { grid-column: 1 / -1; }
+  .arcade-cup-stages { gap: .3rem; }
+  .arcade-cup-stages li { flex-direction: column; align-items: start; gap: .3rem; padding: .4rem; }
   .arcade-board-heading h2 { font-size: .92rem; }
   .arcade-board-header .arcade-quiet-button { font-size: .71rem; padding-inline: .4rem; }
   .arcade-choices { grid-template-columns: minmax(0, 1fr); }

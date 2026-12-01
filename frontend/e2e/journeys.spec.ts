@@ -5,6 +5,10 @@ const starterVocabulary = JSON.parse(readFileSync(new URL('../../data/lessons/st
   words: {kannada: [string, string]; english: string}[];
 };
 
+test.beforeEach(async ({page}) => {
+  await page.route('https://fonts.googleapis.com/**', route => route.fulfill({contentType: 'text/css', body: ''}));
+});
+
 async function register(page:Page) {
   await page.goto('/');
   await page.getByRole('button',{name:'Create an account',exact:true}).click();
@@ -94,6 +98,58 @@ test('dialog traps keyboard focus and restores it when closed',async({page})=>{
   const first=dialog.locator('button').first();await first.focus();await page.keyboard.press('Shift+Tab');
   expect(await dialog.evaluate(el=>el.contains(document.activeElement))).toBeTruthy();
   await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);await expect(opener).toBeFocused();
+});
+
+test('sentence lesson preserves the full pair and gives interactive feedback on mobile', async ({page}) => {
+  await page.setViewportSize({width: 320, height: 740});
+  await register(page);
+  const data = await greeting(page);
+  await page.getByRole('button', {name: /^Advanced Native Script Only/}).click();
+  await expect(page.getByLabel('Script', {exact: true})).toHaveValue('devanagari');
+  await page.getByRole('button', {name: /^both$/i}).click();
+  await expect(page.getByLabel('Script', {exact: true})).toHaveValue('both');
+  await expect(page.getByText(/Roman Marathi \(Latin Script\)/)).toBeVisible();
+  const opener = page.getByRole('button', {name: 'Why is this sentence different?', exact: true});
+  await opener.click();
+  const dialog = page.getByRole('dialog', {name: 'Why is this sentence different?'});
+  await expect(dialog.locator('[lang="hi"]').first()).toHaveText(data.native_text);
+  await expect(dialog.locator('[lang="mr"]').first()).toHaveText(data.translation_native);
+  await expect(dialog.locator('mark')).toHaveText(['नमस्ते', 'नमस्कार']);
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBeTruthy();
+  await dialog.getByRole('button', {name: 'Try this phrase'}).click();
+  await expect(dialog.getByRole('heading', {name: 'Quick check'})).toBeFocused();
+  await dialog.getByRole('button', {name: 'please', exact: true}).click();
+  await expect(dialog.getByRole('status')).toHaveText('Try another answer or reveal it.');
+  await dialog.getByRole('button', {name: 'Reveal answer'}).click();
+  await expect(dialog.getByRole('status')).toHaveText('Answer: hello.');
+  await dialog.getByRole('button', {name: 'hello', exact: true}).click();
+  await expect(dialog.getByRole('status')).toHaveText('Correct.');
+  await page.keyboard.press('Escape');
+  await expect(opener).toBeFocused();
+});
+
+test('Why displays contextual model readings and submits the selected rephrasing', async ({page}) => {
+  await register(page);
+  const baseline = await greeting(page);
+  const original = 'मैं कल आऊँ?';
+  const alternate = 'क्या मैं आने वाले दिन आऊँ?';
+  await page.route('**/api/analyze', route => {
+    const text = route.request().postDataJSON().text;
+    return route.fulfill({json: text === original ? {...baseline, native_text: original,
+      translation_native: 'मी उद्या येऊ का?', lesson_steps: [], context_status: 'assisted',
+      meaning_note: 'The time depends on the intended reading.',
+      meaning_alternatives: [{label: 'A later day', source_text: alternate, translation_native: 'मी पुढच्या दिवशी येऊ का?'}],
+    } : {...baseline, native_text: alternate, translation_native: 'मी पुढच्या दिवशी येऊ का?', lesson_steps: []}});
+  });
+  await page.getByLabel('Sentence to translate').fill(original);
+  await page.getByRole('button', {name: 'Translate', exact: true}).click();
+  await page.getByRole('button', {name: 'Why is this sentence different?', exact: true}).click();
+  const dialog = page.getByRole('dialog', {name: 'Why is this sentence different?'});
+  await expect(dialog.getByText('मी पुढच्या दिवशी येऊ का?', {exact: true})).toBeVisible();
+  await dialog.getByRole('button', {name: 'A later day'}).click();
+  await expect(page.getByLabel('Sentence to translate')).toHaveValue(alternate);
+  await expect(dialog.locator('p[lang="mr"]')).toHaveText('मी पुढच्या दिवशी येऊ का?');
+  await expect(dialog.getByRole('heading', {name: 'Possible readings'})).toHaveCount(0);
 });
 
 test('Bengali learning round completes with server-owned score',async({page})=>{
@@ -379,13 +435,14 @@ test('Kannada Arcade replay drills only the missed items and can replay them aga
 });
 
 test('Kannada Daily Challenge resumes after reload and keeps one result after practice', async ({page}) => {
-  await page.setViewportSize({width: 390, height: 844});
+  await page.setViewportSize({width: 320, height: 740});
   await register(page);
   const enterArcade = async () => {
     await page.getByRole('button', {name: 'Open learning hub', exact: true}).click();
     await page.getByLabel('Game language').selectOption('kannada');
   };
   await enterArcade();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   const dailyUrl = '/api/arcade/daily/kannada';
   const startDaily = async (label: string) => {
     const pending = page.waitForResponse(response => response.url().endsWith(dailyUrl));
@@ -448,4 +505,85 @@ test('Kannada Daily Challenge resumes after reload and keeps one result after pr
   const completed = await startDaily('View daily result');
   expect(completed.session_id).toBe(originalId);
   await expect(page.getByText('+20', {exact: true})).toBeVisible();
+});
+
+test('Daily Challenge lobby refreshes across midnight without a reload', async ({page}) => {
+  await page.clock.install({time: new Date('2026-11-20T17:00:00Z')});
+  await register(page);
+  let nextDay = false;
+  await page.route('**/api/arcade/stats/marathi', async route => {
+    const response = await route.fetch();
+    const stats = await response.json();
+    const history = [{date: '2026-11-20', correct: 4, score: 400}];
+    await route.fulfill({response, json: {...stats, daily: {...stats.daily, history,
+      date: nextDay ? '2026-11-21' : '2026-11-20', status: nextDay ? 'new' : 'completed', answered: nextDay ? 0 : 5,
+      refresh_after_ms: nextDay ? 86400000 : 7200000}}});
+  });
+  await page.getByRole('button', {name: 'Learn & Play Hub', exact: true}).click();
+  await expect(page.getByRole('button', {name: 'View daily result'})).toBeVisible({timeout: 15000});
+  nextDay = true;
+  await page.clock.fastForward(2 * 60 * 60 * 1000 + 1000);
+  await expect(page.getByRole('button', {name: 'Play daily challenge'})).toBeVisible({timeout: 6000});
+});
+
+test('Weekly Cup advances through stages, resumes after reload and records its medal', async ({page}) => {
+  await page.setViewportSize({width: 320, height: 740});
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await register(page);
+  const openKannada = async () => {
+    await page.getByRole('button', {name: 'Open learning hub', exact: true}).click();
+    await page.getByLabel('Game language').selectOption('kannada');
+  };
+  const openCup = async (label: string) => {
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/arcade/weekly/kannada'));
+    await page.getByRole('button', {name: label, exact: true}).click();
+    const response = await pending;
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+
+  await openKannada();
+  let round = await openCup('Enter Weekly Cup');
+  const sessionId = round.session_id;
+  const currentStage = page.getByRole('list', {name: 'Weekly Cup stages'}).locator('[aria-current="step"]');
+  await expect(currentStage).toContainText('Word Match');
+  for (let index = 0; index < 9; index++) {
+    const {prompt, mode, options} = round.question;
+    const entry = starterVocabulary.words.find(row => prompt === (
+      mode === 'spell' ? row.kannada[0] : mode === 'meaning' ? row.english : row.kannada[1]));
+    expect(entry).toBeDefined();
+    const pending = page.waitForResponse(response => response.url().endsWith('/api/arcade/answer'));
+    if (mode === 'spell') {
+      await expect(page.getByRole('heading', {name: prompt, exact: true})).toBeFocused();
+      for (const letter of entry!.kannada[1]) await page.keyboard.press(letter);
+      await page.getByRole('button', {name: 'Check spelling', exact: true}).click();
+    } else {
+      const answer = index === 0 ? options.find((option: {text: string}) => option.text !== entry!.kannada[0]).text : entry!.kannada[0];
+      await page.getByRole('button', {name: answer, exact: true}).click();
+    }
+    const response = await pending;
+    expect(response.ok()).toBeTruthy();
+    round = await response.json();
+    const label = index === 2 ? 'Start Meaning Match' : index === 5 ? 'Start Spelling Builder' : index === 8 ? 'See round result' : 'Next question';
+    await page.getByRole('button', {name: label, exact: true}).click();
+    if (index === 2) {
+      await expect(currentStage).toContainText('Meaning Match');
+      await page.reload();
+      await openKannada();
+      round = await openCup('Resume Weekly Cup');
+      expect(round.session_id).toBe(sessionId);
+      expect(round.answered).toBe(3);
+    }
+    if (index === 5) await expect(currentStage).toContainText('Spelling Builder');
+  }
+  await expect(page.getByText('Cup result saved.', {exact: true})).toBeVisible();
+  await expect(page.getByText('silver medal', {exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Retry 1 missed item'})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.getByRole('button', {name: 'Game lobby'}).click();
+  await page.getByText(/^Cup history/).click();
+  await expect(page.getByText('1 completed cup', {exact: true})).toBeVisible();
+  const result = await openCup('View Cup result');
+  expect(result.session_id).toBe(sessionId);
+  await expect(page.getByText('silver medal', {exact: true})).toBeVisible();
 });

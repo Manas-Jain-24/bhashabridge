@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy.orm import Session
 from app.models.entities import ArcadeReview, ArcadeSession
 from app.services.activity import now_utc
-from app.services.gamification import arcade, daily_arcade
+from app.services.gamification import arcade, daily_arcade, weekly_arcade
 
 
 def private_question(db, run):
@@ -256,6 +256,17 @@ def test_daily_decks_use_five_distinct_words_in_each_language():
         assert len({question['reference'] for question in result}) == 5
 
 
+def test_daily_start_crossing_midnight_returns_today_round(db_session, monkeypatch):
+    midnight = datetime(2026, 11, 21)
+    times = iter((midnight - timedelta(milliseconds=1),))
+    monkeypatch.setattr(arcade, 'now_utc', lambda: next(times, midnight))
+
+    result = daily_arcade.start(db_session, 1, 'kannada')
+
+    assert result['daily_date'] == '2026-11-21'
+    assert not result['done'] and result['question'] is not None
+
+
 def test_two_simultaneous_daily_starts_share_one_round(test_engine, db_session, monkeypatch):
     rendezvous = Barrier(2, timeout=10)
     create = arcade.create_session
@@ -290,6 +301,63 @@ def test_daily_challenge_finishes_after_five_misses(client, db_session):
         run = client.post('/api/arcade/answer', json={'session_id': run['session_id'], 'question_id': question['id'], **payload}).json()
         assert not run['feedback']['correct'] and run['done'] is (index == 4)
     assert run['answered'] == 5 and len(run['progress']['mistakes']) == 5
+
+
+def test_weekly_cup_saves_stages_awards_medal_and_resets_on_monday(client, db_session, monkeypatch):
+    clock = datetime(2026, 11, 22, 23, 0)
+    monkeypatch.setattr(arcade, 'now_utc', lambda: clock)
+    endpoint = '/api/arcade/weekly/kannada'
+    run = client.post(endpoint).json()
+    identifier = run['session_id']
+    unfinished = client.post('/api/arcade/weekly/hindi').json()
+    assert run['weekly']['start'] == '2026-11-16' and run['remaining_seconds'] == 3600
+    assert run['total'] == 9 and run['weekly']['medal'] is None
+    for index in range(9):
+        db_session.expire_all()
+        question = private_question(db_session, run)
+        assert run['question']['mode'] == arcade.WEEKLY_MODES[index // 3]
+        assert not {'answer', 'expected_spellings', 'reference'} & run['question'].keys()
+        payload = correct_payload(question)
+        if index in (0, 1, 3, 4):
+            payload = {'choice_id': next(option['id'] for option in question['options'] if option['id'] != question['answer'])}
+        run = client.post('/api/arcade/answer', json={'session_id': identifier, 'question_id': question['id'], **payload}).json()
+        assert run['done'] is (index == 8)
+        if index == 3:
+            resumed = client.post(endpoint).json()
+            assert resumed['session_id'] == identifier and resumed['answered'] == 4
+            assert [stage['answered'] for stage in resumed['weekly']['stages']] == [3, 1, 0]
+            assert len(resumed['progress']['mistakes']) == 3
+
+    assert run['weekly']['medal'] == 'bronze'
+    assert [stage['correct'] for stage in run['weekly']['stages']] == [1, 1, 3]
+    assert client.post(endpoint).json()['weekly'] == run['weekly']
+    replay = client.post(f'/api/arcade/session/{identifier}/retry-missed').json()
+    assert replay['total'] == 4 and replay['replay_of'] == identifier and 'weekly' not in replay
+    stats = client.get('/api/arcade/stats/kannada').json()
+    assert stats['best_score'] == 0
+    assert stats['weekly']['history'] == [{'start': '2026-11-16', 'correct': 5, 'medal': 'bronze'}]
+    assert stats['weekly']['status'] == 'completed' and stats['weekly']['end'] == '2026-11-23'
+    assert stats['daily']['refresh_after_ms'] == 3_600_000
+
+    clock += timedelta(hours=1)
+    expired = client.get('/api/arcade/session/' + unfinished['session_id']).json()
+    assert expired['done'] and expired['weekly']['medal'] is None and expired['question'] is None
+    new_stats = client.get('/api/arcade/stats/kannada').json()['weekly']
+    assert new_stats['status'] == 'new' and new_stats['history'] == stats['weekly']['history']
+    next_week = client.post(endpoint).json()
+    assert next_week['session_id'] != identifier and next_week['weekly']['start'] == '2026-11-23'
+    assert not client.get('/api/arcade/stats/hindi').json()['weekly']['history']
+
+
+def test_weekly_decks_cover_all_stages_without_repeating_words():
+    monday = datetime(2026, 11, 23).date()
+    for language in ('hindi', 'marathi', 'bengali', 'kannada'):
+        questions = weekly_arcade.deck(language, monday)
+        assert questions == weekly_arcade.deck(language, monday)
+        assert len({q['reference'] for q in questions}) == len({q['id'] for q in questions}) == 9
+        assert [q['mode'] for q in questions] == [mode for mode in arcade.WEEKLY_MODES for _ in range(3)]
+        assert all(len(q['tiles']) >= 5 for q in questions[-3:])
+    assert [arcade.weekly_medal(score) for score in range(10)] == [None] * 5 + ['bronze'] * 2 + ['silver'] * 2 + ['gold']
 
 
 def test_forged_question_and_language_rejected(client):

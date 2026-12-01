@@ -1,6 +1,6 @@
 import { languages, type Language } from '../config/languages';
 import React, { useState, useEffect, useRef } from 'react';
-import { AnalyzeResponse, ScriptMode, BridgeLevel } from '../types';
+import { AnalyzeResponse, ScriptMode } from '../types';
 import { HelpCircle, Copy, Check, Volume2, Sparkles, ArrowRight } from 'lucide-react';
 import { speech } from '../utils/speechEngine';
 
@@ -9,7 +9,6 @@ interface TranslationCardProps {
   scriptMode: ScriptMode;
   onScriptModeChange: (mode: ScriptMode) => void;
   onOpenExplain: () => void;
-  bridgeLevel: BridgeLevel;
   onChooseMeaning?: (sourceText: string) => void;
 }
 
@@ -18,7 +17,6 @@ export const TranslationCard: React.FC<TranslationCardProps> = ({
   scriptMode,
   onScriptModeChange,
   onOpenExplain,
-  bridgeLevel,
   onChooseMeaning,
 }) => {
   const [copied, setCopied] = useState(false);
@@ -67,9 +65,9 @@ export const TranslationCard: React.FC<TranslationCardProps> = ({
     catch { setCopyError(true); }
   };
 
-  // Determine what text to emphasize based on user script selection and Bridge Mode
-  const showDevanagari = scriptMode === 'devanagari' || (scriptMode === 'both' && bridgeLevel !== 'beginner');
-  const showRoman = scriptMode === 'roman' || (scriptMode === 'both' && bridgeLevel !== 'advanced');
+  const showNative = scriptMode !== 'roman';
+  const showRoman = scriptMode !== 'devanagari';
+  const firstStep = data.lesson_steps?.[0];
 
   return (
     <div className="glass-panel-glow rounded-3xl p-6 md:p-8 space-y-6 relative overflow-hidden border border-indigo-500/30 [overflow-wrap:anywhere]">
@@ -103,6 +101,7 @@ export const TranslationCard: React.FC<TranslationCardProps> = ({
             <button
               key={mode === 'devanagari' ? 'Native' : mode}
               onClick={() => onScriptModeChange(mode)}
+              aria-pressed={scriptMode === mode}
               className={`px-3 py-1 text-xs font-medium rounded-lg transition-all capitalize ${
                 scriptMode === mode
                   ? 'bg-indigo-600 text-white shadow-sm'
@@ -118,7 +117,7 @@ export const TranslationCard: React.FC<TranslationCardProps> = ({
       {data.model_source === 'rule_fallback' && <p className="text-xs text-amber-200">This is a rule-based approximation. Some wording may be incomplete; compare it with the lesson examples.</p>}
       {/* Main Translation Display */}
       <div className="space-y-4">
-        {showDevanagari && (
+        {showNative && (
           <div className="group relative">
             <label className="text-[11px] font-semibold tracking-wider uppercase text-slate-400 mb-1 block">
               {languages[data.target_language as Language]?.label} ({languages[data.target_language as Language]?.script_label})
@@ -189,49 +188,14 @@ export const TranslationCard: React.FC<TranslationCardProps> = ({
 
       {copyError && <p role="status" className="text-xs text-amber-200">Copy was blocked by the browser. Select the translation text to copy it.</p>}
 
-      {/* Quick Contrast Highlights Banner */}
-      {data.differences && data.differences.length > 0 && (
-        <div className="bg-gradient-to-r from-amber-950/20 via-indigo-950/30 to-slate-950/40 p-3.5 rounded-xl border border-amber-500/25 space-y-2 animate-in fade-in">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300 uppercase tracking-wider">
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>Key Contrast Insights (Why It Differs)</span>
-            </div>
-            {data.explanation_source === 'hybrid_gemini' ? (
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse" />
-                AI Sensei (Gemini)
-              </span>
-            ) : (
-              <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 border border-slate-800">
-                Local UD Contrast Engine
-              </span>
-            )}
-          </div>
-          <div className="space-y-1 text-xs text-slate-300 leading-relaxed">
-            {data.differences.slice(0, 3).map((diff, i) => (
-              <div key={i} className="flex items-start gap-2">
-                <span className="text-amber-400 font-bold shrink-0">•</span>
-                <span>{diff}</span>
-              </div>
-            ))}
-          </div>
-          {data.cultural_mnemonic && (
-            <div className="mt-2 p-2.5 rounded-lg bg-indigo-950/40 border border-indigo-500/30 flex items-start gap-2 text-xs text-indigo-200">
-              <span className="text-amber-400 font-bold shrink-0">💡 Sensei's Tip:</span>
-              <span className="leading-snug">{data.cultural_mnemonic}</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Why? Button & Learn More Footer */}
-      <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80">
-        <div className="text-xs text-slate-400 flex items-center gap-2">
-          <span>{data.context_status === 'assisted' ? 'Interpreted source:' : 'Input normalized:'}</span>
-          <code className="text-slate-300 bg-slate-900 px-2 py-0.5 rounded text-[11px] border border-slate-800 font-mono">
-            {data.native_text}
-          </code>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/25 bg-amber-950/20 p-4">
+        <div className="min-w-0 text-sm">
+          <p className="font-semibold text-amber-200">{firstStep?.title ?? 'Compare the two sentences'}</p>
+          {firstStep && <p className="mt-1 flex flex-wrap items-center gap-x-2 text-slate-200">
+            <span lang={languages[data.detected_language as Language].iso} className="font-devanagari">{firstStep.source.text}</span>
+            <ArrowRight size={14} aria-hidden="true" />
+            <span lang={languages[data.target_language as Language].iso} className="font-devanagari">{firstStep.target.text}</span>
+          </p>}
         </div>
 
         <button

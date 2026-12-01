@@ -27,6 +27,22 @@ class ExampleItem(BaseModel):
     target_roman: str
     english_translation: str
 
+class LessonSpan(BaseModel):
+    start: int
+    text: str
+
+class LessonCheck(BaseModel):
+    choices: list[str]
+    answer: str
+
+class LessonStep(BaseModel):
+    title: str
+    explanation: str
+    source: LessonSpan
+    target: LessonSpan
+    kind: Literal['grammar', 'context', 'vocabulary']
+    check: LessonCheck | None = None
+
 class AnalyzeRequest(BaseModel):
     text: InputText = Field(..., min_length=1, max_length=2000, description="Sentence or phrase to analyze")
     source_language: AutoLanguage = Field("auto", description="auto or a registered source language")
@@ -60,6 +76,7 @@ class AnalyzeResponse(BaseModel):
     differences: List[str] = []
     common_mistakes: List[str] = []
     examples: List[ExampleItem] = []
+    lesson_steps: list[LessonStep] = Field(default_factory=list)
     model_source: Optional[str] = None
     explanation_source: Optional[str] = "local_rules"
     cultural_mnemonic: Optional[str] = None

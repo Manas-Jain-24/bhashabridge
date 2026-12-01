@@ -5,6 +5,7 @@ import pytest
 
 from app.services.explanation.engine import HybridExplanationEngine
 from app.services.explanation.bilingual_aligner import align_sentence_vocabulary
+from app.services.explanation.lesson import build_lesson
 
 
 @pytest.fixture
@@ -82,3 +83,47 @@ def test_term_boundaries_distinguish_indic_marks_from_punctuation(monkeypatch, s
     ])
     words = align_sentence_vocabulary(source, target, source_lang='hindi')
     assert any(word.meaning == 'need' for word in words) == matched
+
+
+def test_kannada_lesson_keeps_the_exact_pair_and_offsets_after_emoji(client):
+    result = client.post('/api/explain', json={
+        'source_text': '💧 मुझे पानी चाहिए।', 'source_language': 'hindi',
+        'target_text': 'ನನಗೆ ನೀರು ಬೇಕು.', 'target_language': 'kannada',
+    })
+    assert result.status_code == 200
+    need, water = result.json()['lesson_steps']
+    assert need['title'] == 'Expressing a need' and need['target']['text'] == 'ಬೇಕು'
+    assert water['source'] == {'start': 8, 'text': 'पानी'}
+    assert water['target']['text'] == 'ನೀರು'
+    assert water['check']['answer'] == 'water' and len(set(water['check']['choices'])) == 3
+
+
+def test_lesson_requires_both_phrases_and_includes_only_grounded_ai_notes():
+    explanation = {'grammar_points': [
+        {'title': 'Invented', 'concept': 'contextual_contrast', 'source_pattern': 'आज',
+         'target_pattern': 'আগামীকাল', 'explanation': 'Tomorrow.'},
+        {'title': 'Sentence contrast', 'concept': 'contextual_contrast', 'source_pattern': 'येईल',
+         'target_pattern': 'আসবে', 'explanation': 'The verb describes a future arrival.'},
+    ]}
+    steps = build_lesson('ऑर्डर आज येईल।', 'অর্ডারটি আজই আসবে।', 'marathi', 'bengali', explanation)
+    assert [(step.title, step.kind) for step in steps] == [('Time reference', 'grammar'), ('Sentence contrast', 'context')]
+    assert steps[0].target.text == 'আজই' and 'extra emphasis' in steps[0].explanation
+    assert not build_lesson('उपचार', 'চার', 'marathi', 'bengali', {})
+
+
+def test_grammar_does_not_find_kal_inside_the_hindi_word_for_pen(engine):
+    result = engine.explain('मेरी कलम नई है।', 'hindi', 'माझी लेखणी नवीन आहे।', 'marathi', use_tutor=False)
+    assert result['grammar_points'] == []
+    assert result['common_mistakes'] == []
+
+
+@pytest.mark.parametrize('source, target, expected', [
+    ('क्या सब ठीक है?', 'सगळं ठीक आहे का?', True),
+    ('तुम्हें क्या चाहिए?', 'तुला काय पाहिजे?', False),
+    ('क्या वह गया?', 'तो का गेला?', False),
+])
+def test_a_yes_no_lesson_requires_polar_particles_on_both_sides(engine, source, target, expected):
+    result = engine.explain(source, 'hindi', target, 'marathi', use_tutor=False)
+    steps = build_lesson(source, target, 'hindi', 'marathi', result)
+    assert any(point['concept'] == 'polar_question_syntax' for point in result['grammar_points']) is expected
+    assert any(step.source.text == 'क्या' and step.target.text == 'का?' for step in steps) is expected

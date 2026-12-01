@@ -6,6 +6,7 @@ from app.core.auth import current_user, Identity
 from app.services.runtime import effective_translation_mode, run_inference
 from app.schemas.explain import ExplainRequest, ExplainResponse
 from app.services.explanation.engine import explanation_engine
+from app.services.explanation.lesson import build_lesson
 
 router = APIRouter()
 
@@ -27,4 +28,5 @@ def explain_sync(request: ExplainRequest):
         target_language=request.target_language,
         use_tutor=effective_translation_mode(request.translation_mode) == "hybrid",
     )
-    return ExplainResponse(**result)
+    return ExplainResponse(**result, lesson_steps=build_lesson(
+        request.source_text, request.target_text, request.source_language, request.target_language, result))

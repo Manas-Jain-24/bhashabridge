@@ -31,9 +31,10 @@ export default function App() {
   const [currentView, setCurrentView] = useState<'translate' | 'learn'>('translate');
   const [sourceLang, setSourceLang] = useState<Language>('hindi');
   const [targetLang, setTargetLang] = useState<Language>('marathi');
-  const [scriptMode, setScriptMode] = useState<ScriptMode>('both');
+  const [scriptOverride, setScriptMode] = useState<ScriptMode | null>(null);
   const [translationMode, setTranslationMode] = useState<'hybrid' | 'local'>(cloudAllowed ? 'hybrid' : 'local');
   const [bridgeLevel, setBridgeLevel] = useState<BridgeLevel>('intermediate');
+  const scriptMode = scriptOverride ?? (bridgeLevel === 'beginner' ? 'roman' : bridgeLevel === 'advanced' ? 'devanagari' : 'both');
 
   const [inputText, setInputText] = useState('Mujhe Marathi seekhni hai');
   const [transliterationPreview, setTransliterationPreview] = useState<string>('');
@@ -81,11 +82,13 @@ export default function App() {
   const handleBridgeLevelChange = async (newLevel: BridgeLevel) => {
     const prevLevel = bridgeLevel;
     setBridgeLevel(newLevel);
+    setScriptMode(null);
     try {
       await api.updateBridgeMode(newLevel);
     } catch (err) {
       console.error("Failed to update bridge mode on server:", err);
       setBridgeLevel(prevLevel);
+      setScriptMode(scriptOverride);
       setError(`Failed to update Bridge Mode to ${newLevel}. Reverted to ${prevLevel}.`);
       setTimeout(() => setError(null), 5000);
     }
@@ -165,6 +168,15 @@ export default function App() {
     } finally {
       if (requestId === analyzeReqId.current) setLoading(false);
     }
+  };
+
+  const chooseMeaning = (text: string) => {
+    if (!analysisResult) return;
+    const from = analysisResult.detected_language as Language;
+    const to = analysisResult.target_language as Language;
+    invalidateAnalysis();
+    setInputText(text);
+    void handleAnalyze(text, from, to, isExplainOpen);
   };
 
   // Every input/language change invalidates in-flight previews, including clearing.
@@ -420,13 +432,7 @@ export default function App() {
               scriptMode={scriptMode}
               onScriptModeChange={(mode) => setScriptMode(mode)}
               onOpenExplain={() => setIsExplainOpen(true)}
-              bridgeLevel={bridgeLevel}
-              onChooseMeaning={(text)=>{
-                if(!analysisResult) return;
-                const from=analysisResult.detected_language as Language;
-                const to=analysisResult.target_language as Language;
-                invalidateAnalysis(); setInputText(text); void handleAnalyze(text,from,to);
-              }}
+              onChooseMeaning={chooseMeaning}
             />
 
             <button className="text-sm text-amber-200 underline" onClick={()=>{
@@ -438,7 +444,7 @@ export default function App() {
             <VocabularyTable
               vocabulary={analysisResult.vocabulary}
               sourceLang={analysisResult.detected_language}
-              targetLang={targetLang}
+              targetLang={analysisResult.target_language}
             />
           </div>
         )}
@@ -452,6 +458,7 @@ export default function App() {
         isOpen={isExplainOpen}
         onClose={() => setIsExplainOpen(false)}
         data={analysisResult}
+        onChooseMeaning={chooseMeaning}
       />
 
       {/* Practice Modal */}

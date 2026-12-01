@@ -391,12 +391,8 @@ class HybridExplanationEngine(BaseExplanationService):
                 f"Synthetic Suffixation: In '{first_c.source_word}' → '{first_c.target_word}', Marathi attaches grammatical markers directly as word suffixes, unlike Hindi analytic postpositions."
             )
 
-        # 3. Tone & Formality
-        diffs.append(f"Register & Tone: {formality_info['level']} ({formality_info['usage']})")
-
-        # 4. Fallback if short
-        if len(diffs) < 2:
-            diffs.append("Word Order: Both languages follow Subject-Object-Verb (SOV) order, but Marathi maintains strict gender-number agreement with neuter nouns.")
+        if formality_info['level'] != 'Neutral / Standard':
+            diffs.append(f"Register & Tone: {formality_info['level']} ({formality_info['usage']})")
 
         return diffs[:4]
 

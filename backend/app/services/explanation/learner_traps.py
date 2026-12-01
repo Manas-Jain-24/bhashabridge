@@ -5,6 +5,7 @@ between Hindi and Marathi speakers as specified in Section 9 of the product spec
 """
 
 from typing import List, Dict
+from app.services.explanation.bilingual_aligner import _contains_term
 
 COMMON_TRAPS_DATABASE = [
     {
@@ -56,24 +57,21 @@ def detect_learner_traps(source_text: str, target_text: str) -> List[str]:
     traps = []
 
     for item in COMMON_TRAPS_DATABASE:
-        if any(t in combined for t in item["triggers"]):
+        if any(_contains_term(combined, term) for term in item["triggers"]):
             traps.append(f"{item['mistake']} 💡 Tip: {item['tip']}")
-
-    if not traps:
-        traps.append("Avoid literal word-by-word substitution; Marathi postpositions attach directly to nouns rather than standing as separate words.")
 
     return traps
 
 def analyze_formality_and_context(source_text: str, target_text: str) -> Dict[str, str]:
     combined = f"{source_text.lower()} {target_text.lower()}"
 
-    if any(w in combined for t, w in enumerate(["आप", "तुम्ही", "aap", "tumhi", "आहात", "करा", "बसा"])):
+    if any(_contains_term(combined, word) for word in ("आप", "तुम्ही", "aap", "tumhi", "आहात", "करा", "बसा")):
         return {
             "level": "Formal / Respectful",
             "usage": "Used when addressing elders, professors, clients, strangers, or in professional workplaces.",
             "pronoun": "तुम्ही (tumhi)"
         }
-    elif any(w in combined for t, w in enumerate(["तू", "तु", "tu", "तुम", "आहेस", "नकोस", "यार"])):
+    elif any(_contains_term(combined, word) for word in ("तू", "तु", "tu", "तुम", "आहेस", "नकोस", "यार")):
         return {
             "level": "Informal / Familiar",
             "usage": "Used among close peers, college friends, siblings, or younger children.",

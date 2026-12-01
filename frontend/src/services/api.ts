@@ -1,5 +1,6 @@
 import {apiFetch} from './http';
 import {languages} from '../config/languages';
+import type {LessonStep} from '../types';
 
 function validAnalysis(value: any): boolean {
   if (!value || typeof value !== 'object') return false;
@@ -15,6 +16,19 @@ function validAnalysis(value: any): boolean {
   if (!['differences','common_mistakes'].every(key=>Array.isArray(value[key])&&value[key].every((item:any)=>typeof item==='string'))) return false;
   if (value.meaning_alternatives!==undefined && !rows('meaning_alternatives',['label','source_text'])) return false;
   return ['meaning_note','quality_note','cultural_mnemonic','model_source','explanation_source'].every(key=>value[key]==null||typeof value[key]==='string');
+}
+
+function validateLesson(steps: unknown, source: string, target: string): LessonStep[] {
+  if (!Array.isArray(steps)) return [];
+  const spanMatches = (span: any, sentence: string) => span && Number.isSafeInteger(span.start) && span.start >= 0
+    && typeof span.text === 'string' && span.text.length > 0 && sentence.startsWith(span.text, span.start);
+  return steps.filter((step: any) =>
+    step && typeof step.title === 'string' && typeof step.explanation === 'string'
+    && ['grammar', 'vocabulary', 'context'].includes(step.kind)
+    && spanMatches(step.source, source) && spanMatches(step.target, target)
+    && (step.check == null || (Array.isArray(step.check.choices) && step.check.choices.length === 3
+      && new Set(step.check.choices).size === 3 && step.check.choices.every((choice: unknown) => typeof choice === 'string')
+      && step.check.choices.includes(step.check.answer))));
 }
 import {
   AnalyzeResponse,
@@ -51,7 +65,7 @@ export const api = {
     if (!res.ok) { const error = await res.json().catch(() => ({})); throw new Error(typeof error.detail === 'string' ? error.detail : 'Analysis failed. Please check the language and retry.'); }
     const data=await res.json();
     if(!validAnalysis(data)) throw new Error('The server returned an incomplete translation. Please retry.');
-    return data;
+    return {...data, lesson_steps: validateLesson(data.lesson_steps, data.native_text, data.translation_native)};
   },
 
   async transliterate(

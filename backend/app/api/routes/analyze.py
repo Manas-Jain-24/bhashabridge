@@ -8,6 +8,7 @@ from app.services.language_detection.detector import language_detector
 from app.services.transliteration.service import transliteration_service
 from app.services.translation.service import translate_with_memory
 from app.services.explanation.engine import explanation_engine
+from app.services.explanation.lesson import build_lesson
 from app.services.translation.english import with_english_meaning
 from app.core.auth import current_user, Identity
 from app.services.runtime import run_inference, stage
@@ -64,7 +65,11 @@ def analyze_sync(request: AnalyzeRequest, db: Session):
 
     # Reuse the same contextual interpretation instead of generating a second,
     # potentially contradictory grammar story for the guessed spelling.
-    native_source = trans_result.get('source_native', native_source)
+    interpreted_source = trans_result.get('source_native', native_source)
+    if interpreted_source != native_source:
+        roman_source = transliteration_service.transliterate(
+            interpreted_source, language=detected_language, direction='native_to_latin')
+    native_source = interpreted_source
     with stage('explanation'):
         explanation_result = trans_result.get('_explanation') or explanation_engine.explain(
             source_text=native_source,
@@ -73,6 +78,8 @@ def analyze_sync(request: AnalyzeRequest, db: Session):
             target_language=target_lang,
             use_tutor=not trans_result.get('_skip_tutor', False),
         )
+        lesson_steps = build_lesson(native_source, trans_result['translation_native'], detected_language,
+                                    target_lang, explanation_result)
 
     trans_result=with_english_meaning({**trans_result,'target_language':target_lang},explanation_result)
     return AnalyzeResponse(
@@ -99,6 +106,7 @@ def analyze_sync(request: AnalyzeRequest, db: Session):
         differences=explanation_result["differences"],
         common_mistakes=explanation_result["common_mistakes"],
         examples=explanation_result["examples"],
+        lesson_steps=lesson_steps,
         model_source=trans_result.get("model_source"),
         explanation_source=explanation_result.get("explanation_source", "local_rules"),
         cultural_mnemonic=explanation_result.get("cultural_mnemonic")

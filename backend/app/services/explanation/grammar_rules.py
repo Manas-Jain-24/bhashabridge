@@ -6,6 +6,7 @@ curated beginner-friendly parallel examples between Hindi and Marathi.
 
 from typing import Dict, List, Optional
 from app.schemas.analyze import GrammarPoint, ExampleItem
+from app.services.explanation.bilingual_aligner import _contains_term
 
 class ContrastiveGrammarRule:
     def __init__(
@@ -32,7 +33,7 @@ class ContrastiveGrammarRule:
 
     def matches(self, text: str) -> bool:
         lower_text = text.lower()
-        return any(t in lower_text for t in self.triggers)
+        return any(_contains_term(lower_text, term) for term in self.triggers)
 
     def to_grammar_point(self) -> GrammarPoint:
         return GrammarPoint(
@@ -51,9 +52,9 @@ GRAMMAR_RULES: List[ContrastiveGrammarRule] = [
         concept="temporal_distinction",
         source_pattern="कल (kal)",
         target_pattern="उद्या (udya) / काल (kaal)",
-        explanation="Hindi 'कल' is ambiguous and denotes either yesterday or tomorrow depending solely on verb tense. Marathi strictly requires 'उद्या' (udya) for tomorrow and 'काल' (kaal) for yesterday.",
+        explanation="Hindi 'कल' can mean yesterday or tomorrow. Read it alongside the verb tense and context. In these Marathi time expressions, 'उद्या' means tomorrow and 'काल' means yesterday.",
         triggers=["कल", "kal", "उद्या", "udya", "काल", "kaal"],
-        contrast_insight="Temporal Clarity: Hindi 'कल' relies entirely on tense context; Marathi never confuses them: 'उद्या' (future) vs 'काल' (past).",
+        contrast_insight="Hindi uses 'कल' for either day. This pair uses Marathi 'उद्या' for tomorrow or 'काल' for yesterday.",
         examples=[
             ExampleItem(
                 source_sentence="मैं कल कॉलेज जाऊँगा।",
@@ -355,8 +356,8 @@ GRAMMAR_RULES: List[ContrastiveGrammarRule] = [
         rule_id="yes_no_question_tag_ka",
         title="Yes/No Question Marker ('क्या ... ?' vs '... का?')",
         concept="polar_question_syntax",
-        source_pattern="क्या ... ? (Kya ... ?)",
-        target_pattern="... का? (... ka?)",
+        source_pattern="क्या (kya)",
+        target_pattern="का? / का ?",
         explanation="In Hindi, yes/no questions start with 'क्या' ('क्या सब ठीक है?'). In Marathi, speakers place the question particle 'का' (ka) at the end of the sentence ('सगळं ठीक आहे का?').",
         triggers=["क्या", "kya", "का?", "ka?", "का"],
         contrast_insight="Question Word Order: Hindi begins yes/no questions with 'क्या', while Marathi appends 'का' (ka) to the end.",
@@ -386,32 +387,20 @@ def get_matching_rules(source_text: str, target_text: str) -> List[ContrastiveGr
     """Finds all applicable ContrastiveGrammarRule objects with examples and contrast insights."""
     combined = f"{source_text} {target_text}"
     matched: List[ContrastiveGrammarRule] = []
-    seen = set()
-
     for rule in GRAMMAR_RULES:
-        if rule.matches(combined) and rule.rule_id not in seen:
-            seen.add(rule.rule_id)
-            matched.append(rule)
+        if rule.rule_id == 'yes_no_question_tag_ka':
+            # Require the construction on both sides. Hindi 'क्या' by itself
+            # can ask *what*, and Marathi 'का' at the start can ask *why*.
+            def starts_with_particle(text):
+                return text.lstrip().startswith('क्या ')
 
-    # Fallback default rule if none matched
-    if not matched:
-        matched.append(ContrastiveGrammarRule(
-            rule_id="sov_syntax",
-            title="SOV Word Order & Postposition Structure",
-            concept="sov_syntax",
-            source_pattern="Subject + Object + Verb",
-            target_pattern="Subject + Object + Verb",
-            explanation="Both Hindi and Marathi share core Subject-Object-Verb (SOV) sentence order and postpositional phrasing.",
-            triggers=[],
-            contrast_insight="Sentence Structure: Both languages follow Subject-Object-Verb order, but Marathi suffixes postpositions directly to nouns.",
-            examples=[
-                ExampleItem(
-                    source_sentence="मैं चाय पीता हूँ।",
-                    target_sentence="मी चहा पितो।",
-                    target_roman="Mi chaha peeto.",
-                    english_translation="I drink tea (SOV structure)."
-                )
-            ]
-        ))
+            def ends_with_particle(text):
+                return text.rstrip().endswith('?') and text.rstrip()[:-1].rstrip().endswith(' का')
+
+            if not ((starts_with_particle(source_text) and ends_with_particle(target_text))
+                    or (starts_with_particle(target_text) and ends_with_particle(source_text))):
+                continue
+        if rule.matches(combined):
+            matched.append(rule)
 
     return matched

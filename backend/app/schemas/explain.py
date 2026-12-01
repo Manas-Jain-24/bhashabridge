@@ -2,7 +2,7 @@ from app.core.languages import InputText
 from app.core.languages import Language
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
-from app.schemas.analyze import VocabularyItem, GrammarPoint, ExampleItem
+from app.schemas.analyze import VocabularyItem, GrammarPoint, ExampleItem, LessonStep
 
 class ExplainRequest(BaseModel):
     source_text: InputText = Field(..., description="Source sentence")
@@ -19,5 +19,6 @@ class ExplainResponse(BaseModel):
     differences: List[str] = []
     common_mistakes: List[str] = []
     examples: List[ExampleItem] = []
+    lesson_steps: list[LessonStep] = Field(default_factory=list)
     explanation_source: Optional[str] = "local_rules"
     cultural_mnemonic: Optional[str] = None

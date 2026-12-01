@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { VocabularyItem } from '../types';
-import { BookOpen, AlertCircle, Volume2, Sparkles } from 'lucide-react';
+import { BookOpen, Volume2 } from 'lucide-react';
 import { speech } from '../utils/speechEngine';
+import { languages, type Language } from '../config/languages';
 
 interface VocabularyTableProps {
   vocabulary: VocabularyItem[];
@@ -17,10 +18,12 @@ export const VocabularyTable: React.FC<VocabularyTableProps> = ({
   const [playingIndex, setPlayingIndex] = useState<number | null>(null);
 
   if (!vocabulary || vocabulary.length === 0) return null;
+  const source = languages[sourceLang as Language];
+  const target = languages[targetLang as Language];
 
   const handleSpeak = (text: string, index: number) => {
     setPlayingIndex(index);
-    speech.speak(text, 'marathi', 0.85, () => {
+    speech.speak(text, targetLang, 0.85, () => {
       setPlayingIndex(null);
     });
   };
@@ -41,8 +44,8 @@ export const VocabularyTable: React.FC<VocabularyTableProps> = ({
         <table className="w-full text-left text-sm border-collapse">
           <thead>
             <tr className="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400">
-              <th className="py-3 px-4 font-semibold capitalize">{sourceLang}</th>
-              <th className="py-3 px-4 font-semibold capitalize">{targetLang} (Devanagari)</th>
+              <th className="py-3 px-4 font-semibold">{source?.label ?? sourceLang}</th>
+              <th className="py-3 px-4 font-semibold">{target?.label ?? targetLang} ({target?.script_label})</th>
               <th className="py-3 px-4 font-semibold">Roman Script</th>
               <th className="py-3 px-4 font-semibold">Meaning / Function</th>
               <th className="py-3 px-4 font-semibold">Grammar & Gender Contrast</th>
@@ -53,14 +56,14 @@ export const VocabularyTable: React.FC<VocabularyTableProps> = ({
             {vocabulary.map((item, idx) => (
               <tr key={idx} className="hover:bg-slate-800/30 transition-colors">
                 <td className="py-3.5 px-4 font-medium text-slate-200">
-                  <span className="font-devanagari text-base font-semibold text-white">{item.source_word}</span>
+                  <span lang={source?.iso} className="font-devanagari text-base font-semibold text-white">{item.source_word}</span>
                 </td>
                 <td className="py-3.5 px-4 font-devanagari font-semibold text-emerald-300">
                   <div className="flex items-center gap-2">
-                    <span className="text-base">{item.target_word}</span>
+                    <span lang={target?.iso} className="text-base">{item.target_word}</span>
                     <button
                       onClick={() => handleSpeak(item.target_word, idx)}
-                      title="Pronounce word"
+                      aria-label={`Listen to ${item.target_word}`}
                       className="p-1 rounded text-slate-400 hover:text-emerald-300 hover:bg-emerald-500/10 transition-colors"
                     >
                       <Volume2 className={`w-3.5 h-3.5 ${playingIndex === idx ? 'text-emerald-400 animate-pulse' : ''}`} />
@@ -113,12 +116,6 @@ export const VocabularyTable: React.FC<VocabularyTableProps> = ({
         </table>
       </div>
 
-      <div className="flex items-center gap-2 text-xs text-slate-400 bg-slate-950/40 p-3 rounded-xl border border-slate-800/50">
-        <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-        <span>
-          Note: Hindi and Marathi share Sanskrit cognates, but Marathi preserves the 3-gender system (Masculine, Feminine, Neuter) and attaches synthetic suffixes directly to nouns and verbs.
-        </span>
-      </div>
     </div>
   );
 };

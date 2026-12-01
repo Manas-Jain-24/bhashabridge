@@ -29,6 +29,16 @@ export interface ExampleItem {
   english_translation: string;
 }
 
+export interface LessonSpan { start: number; text: string; }
+export interface LessonStep {
+  title: string;
+  explanation: string;
+  source: LessonSpan;
+  target: LessonSpan;
+  kind: 'grammar' | 'vocabulary' | 'context';
+  check?: {choices: string[]; answer: string} | null;
+}
+
 export interface AnalyzeResponse {
   target_language: string;
   detected_language: string;
@@ -42,7 +52,7 @@ export interface AnalyzeResponse {
   english_meaning: string;
   english_meaning_source?: 'reviewed_database' | 'translation_engine' | 'ai_generated' | 'unavailable';
   meaning_note?: string | null;
-  meaning_alternatives?: {label: string; source_text: string}[];
+  meaning_alternatives?: {label: string; source_text: string; translation_native?: string | null}[];
   context_status?: 'reviewed' | 'assisted' | 'unavailable' | 'local_only';
   context_assessment?: 'equivalent' | 'corrected' | 'ambiguous';
   quality_note?: string | null;
@@ -52,6 +62,7 @@ export interface AnalyzeResponse {
   differences: string[];
   common_mistakes: string[];
   examples: ExampleItem[];
+  lesson_steps?: LessonStep[];
   model_source?: string;
   explanation_source?: string;
   cultural_mnemonic?: string;

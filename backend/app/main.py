@@ -1,11 +1,13 @@
 import sys
 import os
 import logging
+from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.responses import FileResponse
 from app.core.config import settings
 from app.core.http import ApiMiddleware, api_error
 from app.models.database import init_db, check_db_health
@@ -169,3 +171,21 @@ def runtime_metrics(user: Identity = Depends(current_user)):
     if hasattr(pool, "checkedout"):
         result["database"]["pool"] = {"size": pool.size(), "checked_out": pool.checkedout()}
     return result
+
+
+# A single-origin deployment can serve the built React app directly, keeping
+# browser API calls and secure session cookies on the same host.
+_frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+_frontend_index = _frontend_dist / "index.html"
+
+
+@app.get("/{requested_path:path}", include_in_schema=False)
+def frontend_app(requested_path: str):
+    if not _frontend_index.is_file() or requested_path == "api" or requested_path.startswith("api/"):
+        raise HTTPException(404, "Not found")
+    requested_file = (_frontend_dist / requested_path).resolve()
+    if _frontend_dist.resolve() not in requested_file.parents and requested_file != _frontend_dist.resolve():
+        raise HTTPException(404, "Not found")
+    if requested_file.is_file():
+        return FileResponse(requested_file)
+    return FileResponse(_frontend_index)

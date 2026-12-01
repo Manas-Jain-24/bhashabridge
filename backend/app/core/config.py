@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     SESSION_HOURS: int = Field(24, ge=1, le=168)
     COOKIE_SECURE: bool = False
     ALLOW_REGISTRATION: bool = True
+    REQUIRE_REGISTRATION_INVITATION: bool = True
     PUBLIC_ORIGIN: str = ""
     AUTH_RATE_SECRET: str = Field(default="", repr=False)
     TRUSTED_PROXY: str = ""
@@ -40,6 +41,7 @@ class Settings(BaseSettings):
     INFERENCE_WORKERS: int = Field(2, ge=1, le=4)
     INIT_DB_ON_STARTUP: bool = True
     TRANSLATION_ENGINE: Literal["indictrans2", "modular", "m2m100"] = "indictrans2"
+    TRANSLATION_MEMORY_ENABLED: bool = False
     TRANSLATION_MODE: Literal["local", "hybrid"] = "hybrid"
     ALLOW_SQLITE_FALLBACK: bool = False
     INDICTRANS2_MODEL_CHECKPOINT: str = "ai4bharat/indictrans2-indic-indic-dist-320M"
@@ -134,6 +136,6 @@ class Settings(BaseSettings):
 
     @property
     def invitation_required(self) -> bool:
-        return self.APP_ENV == "production"
+        return self.APP_ENV == "production" and self.REQUIRE_REGISTRATION_INVITATION
 
 settings = Settings()

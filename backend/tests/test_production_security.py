@@ -58,6 +58,10 @@ def test_production_configuration_accepts_private_postgres():
     assert production_settings().invitation_required
 
 
+def test_public_registration_can_be_enabled_explicitly():
+    assert not production_settings(REQUIRE_REGISTRATION_INVITATION=False).invitation_required
+
+
 def test_invite_origin_rotation_expiry_and_role(client, db_session, monkeypatch):
     monkeypatch.setattr(settings, "APP_ENV", "production")
     monkeypatch.setattr(settings, "PUBLIC_ORIGIN", ORIGIN)

@@ -1,3 +1,10 @@
+FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5 AS frontend-build
+WORKDIR /build
+COPY frontend/package*.json ./frontend/
+COPY frontend ./frontend
+COPY shared ./shared
+RUN cd frontend && npm ci --no-audit && npm run build
+
 FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df AS dependencies
 WORKDIR /build
 COPY backend/requirements-production.txt ./
@@ -20,6 +27,7 @@ ENV PATH=/opt/venv/bin:$PATH PYTHONPATH=/app/backend PYTHONUNBUFFERED=1 \
 WORKDIR /app
 RUN groupadd --gid 10001 bhasha && useradd --uid 10001 --gid 10001 --no-create-home bhasha
 COPY --link --chown=10001:10001 . /app
+COPY --link --from=frontend-build --chown=10001:10001 /build/frontend/dist /app/frontend/dist
 USER 10001:10001
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log", "--no-proxy-headers", "--timeout-graceful-shutdown", "25", "--limit-concurrency", "64"]
 

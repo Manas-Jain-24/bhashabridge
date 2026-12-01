@@ -11,7 +11,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='bhashabridge-e2e-') as directory:
         os.environ.update(DATABASE_URL='sqlite:///'+(Path(directory)/'e2e.db').as_posix(),
             APP_ENV='test',AUTH_MODE='accounts',COOKIE_SECURE='false',TESTING='false',
-            USE_MOCK_MODELS='true',GEMINI_API_KEY='',HF_TOKEN='',ALLOW_REGISTRATION='true',
+            USE_MOCK_MODELS='true',TRANSLATION_MEMORY_ENABLED='true',GEMINI_API_KEY='',HF_TOKEN='',ALLOW_REGISTRATION='true',
             REQUESTS_PER_MINUTE='1000',CLOUD_CALLS_PER_DAY='0',INIT_DB_ON_STARTUP='true')
         import uvicorn
         uvicorn.run('app.main:app',host='127.0.0.1',port=18082,log_level='warning')

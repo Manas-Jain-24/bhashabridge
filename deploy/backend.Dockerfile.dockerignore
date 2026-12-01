@@ -6,6 +6,10 @@
 !backend/scripts/init_db.py
 !backend/requirements-production.txt
 !backend/requirements-production-neural.txt
+!deploy/
+!deploy/render-start.sh
+!frontend/
+!frontend/**
 !data/
 !data/**
 !ml/
@@ -17,7 +21,15 @@
 !scripts/**
 !shared/
 !shared/**
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/e2e/
+frontend/*.log
 data/raw/
+data/processed/expanded/transliteration/
+data/processed/translation-quality-v1/
+data/processed/translation-quality-v2/
 data/quality/reports/
 data/processed/learning/*_backup.json
 ml/transliteration/weights/*_backup.pt

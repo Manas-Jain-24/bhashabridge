@@ -46,6 +46,27 @@ def eligible_training(row, forbidden):
             and (row.target_language,normalize_source(row.proposed_target or '')) not in forbidden)
 
 
+def write_review_packet(directory, output):
+    from runtime_evaluation import load_cases
+
+    manifest, cases = load_cases(directory)
+    rows = [{
+        'id': row['id'], 'split': row['split'], 'category': row['category'],
+        'source_language': row['source_language'], 'target_language': row['target_language'],
+        'native_source': row['native_source'], 'roman_source': row.get('roman_source'),
+        'draft_target': row.get('draft_target', row.get('reference')), 'draft_intent': row.get('draft_english_intent'),
+        'reviewer': None, 'reviewed_at': None, 'native_source_acceptable': None,
+        'roman_matches_native': None, 'acceptable_references': [], 'readings': [], 'review_notes': None,
+        'lesson_review': {'reviewer': None, 'reviewed_at': None, 'evidence_supports_claim': None,
+                          'practice_transfers_to_new_example': None, 'notes': None},
+    } for row in cases]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open('x', encoding='utf-8') as stream:
+        json.dump({'cases_sha256': manifest['cases_sha256'], 'human_reviewed': False, 'rows': rows},
+                  stream, ensure_ascii=False, indent=2)
+    return len(rows)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='command',required=True)
@@ -56,7 +77,11 @@ def main():
     evaluation=sub.add_parser('export-evaluation');evaluation.add_argument('--output',type=Path,required=True)
     publish=sub.add_parser('publish-memory');publish.add_argument('--report-id',required=True)
     publish.add_argument('--version',type=int,required=True)
+    packet=sub.add_parser('review-packet');packet.add_argument('--cases',type=Path,required=True);packet.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
+    if args.command == 'review-packet':
+        print(json.dumps({'draft_rows': write_review_packet(args.cases, args.output), 'human_reviews_created': 0}))
+        return
     from app.models.database import SessionLocal
     from app.core.auth import lock_account
     from app.models.entities import User,AccountCredential,CorrectionReport,CorrectionEvent,ReviewedTranslation

@@ -101,3 +101,49 @@ python scripts/check_language_readiness.py
 The language check validates metadata, script examples, content availability and
 50 draft cases per registered direction. It always reports the current human
 quality gate as pending. Passing it is structural readiness, not language approval.
+
+## Bengali everyday review set
+
+`evaluation-bengali-v2` contains 100 authored Bengali prompts with two draft target
+directions. Each prompt has native script and an authored Roman spelling. Twenty
+semantic families are grouped by split, yielding 20 development and 80 test
+intents per direction. The Roman forms include informal spelling and mixed-script
+codes. They were authored for review rather than collected from learners.
+
+```powershell
+python scripts/review_workflow.py review-packet --cases data/quality/evaluation-bengali-v2 --output output/bengali-review-packet.json
+python scripts/runtime_evaluation.py --cases data/quality/evaluation-bengali-v2 --split test --offline --output output/bengali-test.json
+```
+
+Review the native prompt, check whether the Roman form expresses the same meaning,
+and record all acceptable target translations. For ambiguous prompts record each
+plausible reading, the cue that would select it, and an example target rendering.
+When comparing two translations, mark changed negation, participants, intent,
+tense, quantities, and material omissions as meaning errors. Record ordinary
+stylistic variation separately. Grade the lesson against the actual sentence pair
+and complete its practice example before marking the evidence and transfer fields.
+Keep these judgments in the review packet and independently annotate runtime
+outputs for the promotion check. The draft corpus stays out of translation memory.
+
+## Corpus-based model comparisons
+
+Freeze one sample before looking at candidate outputs. The default population is
+the project's aligned FLORES-200 devtest. Provide `--data` to use another held-out
+parallel JSONL with `id`, `sentences`, `source_split`, `source`, and `license` fields.
+Use `--exclude` with prior manifests when rotating to fresh corpus IDs. Both
+checkpoints should run on the same frozen directory. Reference scores include
+failed requests, while the promotion check uses independent bilingual judgments.
+
+```powershell
+python scripts/freeze_corpus_evaluation.py --seed 42019 --examples 64 --output output/corpus-suite
+python scripts/runtime_evaluation.py --cases output/corpus-suite --offline --output output/corpus-baseline.json
+python scripts/runtime_evaluation.py --cases output/corpus-suite --offline --checkpoint path/to/candidate --output output/corpus-candidate.json
+python scripts/check_runtime_promotion.py --baseline output/corpus-baseline.json --candidate output/corpus-candidate.json --reviews output/human-annotations.json --output output/corpus-decision.json
+```
+
+Reference runs use the real local model. Pass `--include-roman` with corpus rows
+that provide independently sourced spellings under `roman` by language. The
+runner reports native and Roman results in separate slices. Model-backed app requests
+use neural translation by default. `TRANSLATION_MEMORY_ENABLED=true` explicitly
+opts into the existing reviewed phrase memory. The model configuration and
+review records stay separate from the corpus selections.

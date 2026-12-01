@@ -79,6 +79,113 @@ def test_duplicate_entity_marker_is_rejected(processor):
         processor.postprocess_batch(['रक्कम <ID1> <ID1> आहे।'],'mar_Deva')
 
 
+def test_ranked_neural_candidates_retry_dropped_and_duplicated_entities(processor):
+    from app.services.translation.indictrans2 import IndicTrans2Adapter
+    adapter = IndicTrans2Adapter()
+    adapter.processor = processor
+    sentence = 'ऑर्डर ABC-123 आज येईल।'
+    processor.preprocess_batch([sentence], 'mar_Deva', 'ben_Beng')
+    rejected = ['अर्डारटि आजइ आसबे ।', 'अर्डारटि <ID1> <ID1> आज आसबे ।']
+    native, roman = adapter._select_translation([*rejected, 'अर्डारटि <ID1> आज आसबे ।'], sentence, {},
+                                                'mar_Deva', 'ben_Beng', 'bengali', sentence)
+    assert native.count('ABC-123') == roman.count('ABC-123') == 1
+    assert 'আজ' in native
+    processor.preprocess_batch([sentence], 'mar_Deva', 'ben_Beng')
+    with pytest.raises(ValueError, match='No neural candidate'):
+        adapter._select_translation(rejected, sentence, {}, 'mar_Deva', 'ben_Beng', 'bengali', sentence)
+
+
+def test_entity_validation_allows_equivalent_digits_and_range_punctuation():
+    from app.services.text_entities import protected_entities
+    from app.services.translation.contextual import protected_values
+    assert protected_entities('पहिले २०२६–२०२७ “https://example.org”') == protected_entities('2026-2027 "https://example.org"')
+    assert protected_values('पहिले २०२६–२०२७') == protected_values('2026-2027')
+
+
+def test_bengali_precomposed_and_decomposed_nukta_prepare_identically(processor):
+    import unicodedata
+    raw = 'জুড়ে দায়িত্বপূর্ণ বিষয়টি পড়ুন।'
+    prepared = processor.preprocess_batch([raw, unicodedata.normalize('NFC', raw)], 'ben_Beng', 'mar_Deva')
+    assert prepared[0] == prepared[1] and '\\u09BC' not in prepared[0] and '\u09BC' not in prepared[0]
+
+
+def test_mixed_script_citation_and_version_suffixes_are_kept_whole(processor):
+    from app.services.text_entities import protected_values
+    source = 'পাতা p১০৯ এবং 802.11a, 802.11b দেখুন।'
+    processor.preprocess_batch([source], 'ben_Beng', 'hin_Deva')
+    assert processor._entity_maps == [{1: 'p১০৯', 2: '802.11a', 3: '802.11b'}]
+    target = processor.postprocess_batch(['पन्ना <ID1> और <ID2>, <ID3> देखें ।'], 'hin_Deva')[0]
+    assert protected_values(target) == protected_values(source)
+
+
+def test_numeric_retry_keeps_opaque_masks_and_rejects_changed_unmasked_values(processor, monkeypatch):
+    from app.services.translation.indictrans2 import IndicTrans2Adapter, NoValidTranslation
+
+    adapter = IndicTrans2Adapter()
+    adapter.processor = processor
+    sentence = '783,562 लोक 7 गावांत ABC-123 वापरतात।'
+
+    def decode(prepared, width):
+        assert '783,562' in prepared[0] and 'ABC-123' not in prepared[0]
+        assert processor._entity_maps == [{1: 'ABC-123'}] and width > 1
+        return ['783,562 लोक 8 ग्रामे <ID1> ब्यबहार करे ।',
+                '783,562 लोक 7 ग्रामे <ID1> ब्यबहार करे ।']
+
+    monkeypatch.setattr(adapter, '_decode_single', decode)
+    native, roman = adapter._retry_without_number_masks(sentence, {}, 'marathi', 'bengali', sentence)
+    assert all('783,562' in result and '7' in result and 'ABC-123' in result for result in (native, roman))
+    monkeypatch.setattr(adapter, '_decode_single', lambda *args: ['783,563 लोक 7 ग्रामे <ID1> ब्यबहार करे ।'])
+    with pytest.raises(NoValidTranslation):
+        adapter._retry_without_number_masks(sentence, {}, 'marathi', 'bengali', sentence)
+
+
+@pytest.mark.parametrize('sentence', ['यह मेरी किताब है।', 'हे माझे पुस्तक आहे।', 'हा माझा मित्र उद्या येईल।'])
+def test_demonstratives_and_possessives_do_not_mask_common_words(sentence):
+    from app.services.translation.indictrans2 import IndicTrans2Adapter
+    assert IndicTrans2Adapter()._shield_proper_names(sentence) == (sentence, {})
+
+
+@pytest.mark.parametrize('sentence, name', [('यह मेरा दोस्त आरव है।', 'आरव'), ('ही माझी मैत्रीण मृणाल आहे।', 'मृणाल')])
+def test_explicit_friend_introductions_keep_unlisted_names(sentence, name):
+    from app.services.translation.indictrans2 import IndicTrans2Adapter
+    adapter = IndicTrans2Adapter()
+    shielded, mapping = adapter._shield_proper_names(sentence)
+    assert name not in shielded and list(mapping.values()) == [name]
+    assert adapter._unshield_proper_names(shielded, mapping) == sentence
+
+
+@pytest.mark.parametrize('masked_translation_valid', [True, False])
+def test_local_adapter_retries_numbers_only_after_rejecting_the_masked_output(processor, monkeypatch, masked_translation_valid):
+    from app.services.translation.indictrans2 import IndicTrans2Adapter
+
+    adapter = IndicTrans2Adapter()
+    adapter.processor = processor
+    adapter.model = adapter.tokenizer = object()
+    monkeypatch.setattr(adapter, '_lazy_load_model', lambda: True)
+    passes = []
+
+    def decode(prepared, width):
+        masked = '< ID1 >' in prepared[0] or '<ID1>' in prepared[0]
+        passes.append(masked)
+        if not masked:
+            return ['2010 साले एइ घटनाटि घटे ।']
+        return ['<ID1> साले एइ घटनाटि घटे ।' if masked_translation_valid else 'एइ घटनाटि घटे ।']
+
+    monkeypatch.setattr(adapter, '_decode_single', decode)
+    result = adapter.translate('ही घटना 2010 मध्ये घडली।', 'marathi', 'bengali')
+    assert '2010' in result['translation_native'] and '2010' in result['translation_roman']
+    assert passes == ([True] if masked_translation_valid else [True, False])
+
+
+@pytest.mark.parametrize('alias', ['kitab', 'kitaab'])
+def test_hindi_roman_alias_uses_the_attested_spelling_before_neural_guess(monkeypatch, alias):
+    from app.services.transliteration.service import NeuralTransliterationService
+
+    service = NeuralTransliterationService()
+    monkeypatch.setattr(service, '_ensure_neural_model_loaded', lambda: pytest.fail('The alias is already attested'))
+    assert service.transliterate(alias, 'hindi', 'latin_to_native') == 'किताब'
+
+
 def test_compound_identifiers_are_restored_whole_and_counted(processor):
     from app.services.translation.contextual import protected_values
     from app.services.translation.indic_processor import EntityPreservationError

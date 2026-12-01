@@ -22,8 +22,14 @@ from app.services.translation.punctuation import finish_native_sentence
 from app.services.translation.generation import generate_next_token_scores,GENERATION_SETTINGS,validate_native_output
 from app.services.translation.model_snapshot import model_snapshot
 from app.services.runtime import check_deadline
+from app.services.text_entities import ENTITY_PATTERN, protected_entities, protected_values
 
 logger = logging.getLogger(__name__)
+
+
+class NoValidTranslation(ValueError):
+    """Every generated candidate failed output validation."""
+
 
 class IndicTrans2Adapter(BaseTranslationService):
     """
@@ -153,7 +159,7 @@ class IndicTrans2Adapter(BaseTranslationService):
                 return True
             except Exception as e:
                 logger.warning(
-                    "IndicTrans2 load failed (%s). Circuit breaker active; routing to modular conversational engine.",
+                    "IndicTrans2 load failed (%s). Circuit breaker active.",
                     e.__class__.__name__
                 )
                 self.is_loaded = False
@@ -217,14 +223,15 @@ class IndicTrans2Adapter(BaseTranslationService):
         """
         detected_names = set()
 
-        # 1. Regex context patterns for name intros and friend/relative introductions
+        # A demonstrative and possessive alone introduce ordinary nouns, too.
+        # Only consider the next word a name in an explicit introduction.
         patterns = [
             r'(?:माझं|माझे|माझा|माझी)\s+(?:नाव|नांव)\s+([ऀ-ॿ]+)',
             r'(?:मेरा|मेरी|मेरे)\s+(?:नाम)\s+([ऀ-ॿ]+)',
             r'(?:नाव|नांव)\s+([ऀ-ॿ]+)',
             r'(?:नाम)\s+([ऀ-ॿ]+)',
-            r'(?:हा|ही|हे)\s+(?:माझा|माझी|माझे)?\s*(?:मित्र|मैत्रीण|भाऊ|बहीण)?\s+([ऀ-ॿ]+)',
-            r'(?:यह|ये)\s+(?:मेरा|मेरी|मेरे)?\s*(?:दोस्त|मित्र|भाई|बहन)?\s+([ऀ-ॿ]+)'
+            r'(?:हा|ही|हे)\s+(?:(?:माझा|माझी|माझे)\s+)?(?:मित्र|मैत्रीण|भाऊ|बहीण)\s+([ऀ-ॿ]+)\s+(?=आहे(?:त)?(?:[\s.!?।]|$))',
+            r'(?:यह|ये)\s+(?:(?:मेरा|मेरी|मेरे)\s+)?(?:दोस्त|मित्र|भाई|बहन)\s+([ऀ-ॿ]+)\s+(?=है(?:ं)?(?:[\s.!?।]|$))'
         ]
         for p in patterns:
             for m in re.finditer(p, devanagari_text):
@@ -271,6 +278,53 @@ class IndicTrans2Adapter(BaseTranslationService):
             unshielded = re.sub(pattern, original, unshielded)
         return unshielded
 
+    def _select_translation(self, decoded, shielded_input, shield_map, src_tag, tgt_tag, target_language, source,
+                            *, prepare=None, expected_values=None, require_native=False):
+        expected = protected_entities(source)
+        prepare = prepare or self.processor.preprocess_batch
+        for index, candidate in enumerate(decoded):
+            try:
+                # Both processors consume their pending maps during restoration.
+                # Recreate the same map for each remaining beam after a rejection.
+                if index:
+                    prepare([shielded_input], src_lang=src_tag, tgt_lang=tgt_tag)
+                processed = self.processor.postprocess_batch([candidate], lang=tgt_tag)
+                native = self._unshield_proper_names(processed[0].strip() if processed else '', shield_map)
+                native = finish_native_sentence(validate_native_output(native, source))
+                if require_native and not has_native(native, target_language):
+                    continue
+                roman = transliteration_service.transliterate(native, language=target_language, direction='native_to_latin')
+                if expected and (protected_entities(native) != expected or protected_entities(roman) != expected):
+                    continue
+                if expected_values is not None and (protected_values(native) != expected_values
+                                                    or protected_values(roman) != expected_values):
+                    continue
+                return native, roman
+            except ValueError:
+                continue
+        raise NoValidTranslation('No neural candidate passed output validation')
+
+    def _decode_single(self, prepared, width):
+        import torch
+
+        device = next(self.model.parameters()).device
+        inputs = self.tokenizer(prepared, padding='longest', truncation=True,
+                                return_tensors='pt', return_attention_mask=True).to(device)
+        with torch.no_grad():
+            generated = generate_next_token_scores(self.model, **inputs, **GENERATION_SETTINGS, num_return_sequences=width)
+        return self.tokenizer.batch_decode(generated, skip_special_tokens=True, clean_up_tokenization_spaces=True)
+
+    def _retry_without_number_masks(self, shielded_input, shield_map, source_language, target_language, source):
+        prepare = getattr(self.processor, 'preprocess_without_numeric_masks', None)
+        if prepare is None or not any(match.lastgroup == 'number' for match in ENTITY_PATTERN.finditer(source)):
+            raise NoValidTranslation('Numeric retry is unavailable')
+        src_tag, tgt_tag = self.LANG_TAG_MAP[source_language], self.LANG_TAG_MAP[target_language]
+        prepared = prepare([shielded_input], src_lang=src_tag, tgt_lang=tgt_tag)
+        decoded = self._decode_single(prepared, GENERATION_SETTINGS['num_beams'])
+        return self._select_translation(decoded, shielded_input, shield_map, src_tag, tgt_tag, target_language, source,
+                                        prepare=prepare, expected_values=protected_values(source),
+                                        require_native=has_native(source, source_language))
+
     def translate(
         self,
         text: str,
@@ -298,7 +352,6 @@ class IndicTrans2Adapter(BaseTranslationService):
         # 2. Attempt IndicTrans2 neural translation with NER shielding
         if self._lazy_load_model() and self.model and self.tokenizer and self.processor:
             try:
-                import torch
                 src_tag = self.LANG_TAG_MAP[source_language]
                 tgt_tag = self.LANG_TAG_MAP[target_language]
 
@@ -311,31 +364,14 @@ class IndicTrans2Adapter(BaseTranslationService):
                     prepared = self.processor.preprocess_batch(
                         [shielded_input], src_lang=src_tag, tgt_lang=tgt_tag
                     )
-                    device = next(self.model.parameters()).device
-                    inputs = self.tokenizer(prepared, padding="longest", truncation=True,
-                                            return_tensors="pt", return_attention_mask=True).to(device)
-
-                    with torch.no_grad():
-                        generated_tokens = generate_next_token_scores(self.model,
-                            **inputs,
-                            **GENERATION_SETTINGS
-                        )
-
-                    decoded = self.tokenizer.batch_decode(generated_tokens, skip_special_tokens=True,
-                                                          clean_up_tokenization_spaces=True)
-                    processed = self.processor.postprocess_batch(decoded, lang=tgt_tag)
-                raw_translation = processed[0].strip() if processed else ""
-                if not raw_translation:
-                    raise ValueError("IndicTrans2 returned an empty translation")
-
-                # Unshield entities to restore proper names in the exact target position
-                native_translation = self._unshield_proper_names(raw_translation, shield_map)
-
-                native_translation=finish_native_sentence(validate_native_output(native_translation,clean_text))
-
-                roman_translation = transliteration_service.transliterate(
-                    native_translation, language=target_language, direction="devanagari_to_latin"
-                )
+                    width = GENERATION_SETTINGS['num_beams'] if protected_entities(clean_text) else 1
+                    decoded = self._decode_single(prepared, width)
+                    try:
+                        native_translation, roman_translation = self._select_translation(
+                            decoded, shielded_input, shield_map, src_tag, tgt_tag, target_language, clean_text)
+                    except NoValidTranslation:
+                        native_translation, roman_translation = self._retry_without_number_masks(
+                            shielded_input, shield_map, source_language, target_language, clean_text)
 
                 result = {
                     "source_text": text,
@@ -357,14 +393,14 @@ class IndicTrans2Adapter(BaseTranslationService):
             except HTTPException:
                 raise
             except Exception as exc:
-                logger.warning("IndicTrans2 inference failed (%s); checking available fallback.", exc.__class__.__name__)
+                logger.warning("IndicTrans2 inference failed (%s).", exc.__class__.__name__)
 
-        if not rule_pair(source_language, target_language):
+        if not ((settings.TESTING or settings.USE_MOCK_MODELS) and rule_pair(source_language, target_language)):
             if self.is_loaded:
                 raise HTTPException(status_code=503,detail='The model could not produce a reliable translation for this sentence. Try a shorter or simpler sentence.')
-            raise HTTPException(status_code=503, detail="Neural translation is unavailable for this language pair. Install requirements-neural.txt and retry; no rule translation is available.")
+            raise HTTPException(status_code=503, detail="The local translation model is unavailable. Check model setup or retry in Hybrid mode.")
 
-        # 3. Fallback to our high-accuracy modular conversational translator
+        # The mocked app keeps an offline fixture path for Hindi and Marathi.
         fallback_res = modular_translator.translate(
             text=clean_text,
             source_language=source_language,

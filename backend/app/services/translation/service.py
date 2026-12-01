@@ -36,10 +36,11 @@ def translate_with_memory(db, text: str, source_language: str, target_language: 
     mode = effective_translation_mode(translation_mode)
     if mode not in ('local', 'hybrid'):
         raise ValueError('Unsupported translation mode')
-    with stage('memory'):
-        reviewed = lookup_reviewed(db, text, source_language, target_language, script)
-    if reviewed is not None:
-        return {**reviewed, 'context_status': 'reviewed', '_skip_tutor': mode == 'local'}
+    if settings.TRANSLATION_MEMORY_ENABLED:
+        with stage('memory'):
+            reviewed = lookup_reviewed(db, text, source_language, target_language, script)
+        if reviewed is not None:
+            return {**reviewed, 'context_status': 'reviewed', '_skip_tutor': mode == 'local'}
     if native_text is None:
         normalized = normalize("NFC", ' '.join(text.split()) if source_language == 'bengali'
                                else language_detector.normalize(text, language=source_language))

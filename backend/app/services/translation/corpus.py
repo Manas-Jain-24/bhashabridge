@@ -33,6 +33,16 @@ def kannada_evaluation_sources():
                      for row in rows for key in ('native_source', 'roman_source'))
 
 
+@lru_cache(maxsize=1)
+def bengali_evaluation_sources():
+    path = ROOT / 'data/quality/evaluation-bengali-v2/cases.jsonl'
+    if not path.exists():
+        return frozenset()
+    rows = (json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line)
+    return frozenset((row['source_language'], normalize_source(row[key]))
+                     for row in rows for key in ('native_source', 'roman_source'))
+
+
 def exclude_heldout(pairs, forbidden=None):
     hi, mr = forbidden if forbidden is not None else heldout_sources()
     return [p for p in pairs if sources(p)[0] not in hi and sources(p)[1] not in mr]

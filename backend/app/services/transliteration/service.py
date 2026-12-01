@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 from app.services.base import BaseTransliterationService
+from app.services.transliteration.lexicon import lookup
 from app.core.config import settings
 from app.services.text_entities import map_unprotected
 
@@ -93,6 +94,9 @@ class NeuralTransliterationService(BaseTransliterationService):
             from app.services.transliteration.phonetic_rule_service import phonetic_transliterator
             known=phonetic_transliterator.COMMON_LATIN_TO_DEV.get(language,{}).get(token.lower())
             if known is not None: return known
+            attested = lookup(token, language, direction)
+            if attested is not None:
+                return attested
             if self._ensure_neural_model_loaded():
                 try:
                     res = self._neural_model.transliterate_word(token.lower(), language=language)

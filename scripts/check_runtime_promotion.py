@@ -50,7 +50,21 @@ def evaluate(baseline, candidate, reviews=None, max_p95=60):
     if any(not isinstance(v.get('p95_seconds'),(int,float)) or not math.isfinite(v['p95_seconds'])
            or v['p95_seconds']>max_p95 for v in candidate.get('summary',{}).values()):
         reasons.append('latency_budget_exceeded')
+    reference_deltas = {}
+    if baseline.get('protocol', {}).get('reference_corpus') or candidate.get('protocol', {}).get('reference_corpus'):
+        base_scores = baseline.get('reference_metrics', {})
+        cand_scores = candidate.get('reference_metrics', {})
+        metrics = ('chrf_plus_plus', 'bleu', 'failed')
+        if (not base_scores or set(base_scores) != set(cand_scores)
+                or any(base_scores[key].get('examples') != cand_scores[key].get('examples')
+                       or any(not isinstance(scores[key].get(metric), (int, float)) or not math.isfinite(scores[key][metric])
+                              for scores in (base_scores, cand_scores) for metric in metrics) for key in base_scores)):
+            reasons.append('incompatible_reference_metrics')
+        else:
+            reference_deltas = {key: {metric: cand_scores[key][metric] - base_scores[key][metric] for metric in metrics}
+                                for key in base_scores}
     return {'promote':not reasons,'reasons':sorted(set(reasons)),'reviewed_slices':dict(slices),
+            'reference_deltas': reference_deltas,
             'note':'This decision does not activate a model. Preserve the current model until all gates pass.'}
 
 

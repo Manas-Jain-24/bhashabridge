@@ -10,4 +10,5 @@ ml/models/bengali-v1/vocab.json -text
 *.pt -text
 data/quality/evaluation-draft-v1/** -text
 data/quality/evaluation-kannada-v1/** -text
+data/quality/evaluation-bengali-v2/** -text
 data/quality/reports/** -text

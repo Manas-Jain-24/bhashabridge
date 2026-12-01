@@ -8,6 +8,7 @@ EnglishMeaningSource = Literal['reviewed_database','translation_engine','ai_gene
 class MeaningAlternative(BaseModel):
     label: str
     source_text: str
+    translation_native: str | None = None
 
 class TranslateRequest(BaseModel):
     text: InputText = Field(..., min_length=1, max_length=2000, description="Source text to translate")

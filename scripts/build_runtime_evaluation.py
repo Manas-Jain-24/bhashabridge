@@ -9,22 +9,25 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 DIRECTORY=ROOT/'data/quality/evaluation-draft-v1'
 KANNADA_DIRECTORY=ROOT/'data/quality/evaluation-kannada-v1'
+BENGALI_DIRECTORY=ROOT/'data/quality/evaluation-bengali-v2'
 DEFAULT_DIRECTIONS=tuple(itertools.permutations(('hindi','marathi','bengali'),2))
 KANNADA_DIRECTIONS=(('hindi','kannada'),('kannada','hindi'))
+BENGALI_DIRECTIONS=(('bengali','hindi'),('bengali','marathi'))
 
 
-def build(directory=DIRECTORY, directions=DEFAULT_DIRECTIONS):
+def build(directory=DIRECTORY, directions=DEFAULT_DIRECTIONS, *, intent_count=50, prefix=None):
     catalog=directory/'intents.tsv'
     with catalog.open(encoding='utf-8',newline='') as stream:
         intents=list(csv.DictReader(stream,delimiter='|'))
-    if len(intents)!=50:
-        raise ValueError(f'Expected 50 distinct draft intents, got {len(intents)}')
+    if len(intents)!=intent_count:
+        raise ValueError(f'Expected {intent_count} distinct draft intents, got {len(intents)}')
+    prefix = prefix or ('intent' if directions == DEFAULT_DIRECTIONS else 'kn-intent')
     rows=[]
     for index,intent in enumerate(intents,1):
-        intent_id = f'intent-{index:03d}' if directions == DEFAULT_DIRECTIONS else f'kn-intent-{index:03d}'
+        intent_id = f'{prefix}-{index:03d}'
         for source,target in directions:
             rows.append({'id':f'{intent_id}-{source}-{target}', 'intent_id':intent_id,
-                'group_id':intent['family'], 'split':'development' if intent['family'] in ('greeting','shopping') else 'test',
+                'group_id':intent['family'], 'split':intent.get('split') or ('development' if intent['family'] in ('greeting','shopping') else 'test'),
                 'source_language':source,'target_language':target,'native_source':intent[source],
                 'roman_source':intent[source+'_roman'], 'draft_target':intent[target],
                 'draft_roman':intent[target+'_roman'], 'draft_english_intent':intent['english_intent'],
@@ -52,6 +55,14 @@ def build(directory=DIRECTORY, directions=DEFAULT_DIRECTIONS):
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--kannada', action='store_true')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--kannada', action='store_true')
+    group.add_argument('--bengali', action='store_true')
     args = parser.parse_args()
-    print(json.dumps(build(KANNADA_DIRECTORY, KANNADA_DIRECTIONS) if args.kannada else build(),indent=2))
+    if args.bengali:
+        result = build(BENGALI_DIRECTORY, BENGALI_DIRECTIONS, intent_count=100, prefix='bn2-intent')
+    elif args.kannada:
+        result = build(KANNADA_DIRECTORY, KANNADA_DIRECTIONS, prefix='kn-intent')
+    else:
+        result = build()
+    print(json.dumps(result, indent=2))

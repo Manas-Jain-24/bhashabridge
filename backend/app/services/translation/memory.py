@@ -6,7 +6,7 @@ from collections import defaultdict
 from sqlalchemy.orm import Session
 
 from app.models.entities import ReviewedTranslation
-from app.services.translation.corpus import ROOT, heldout_sources, kannada_evaluation_sources, normalize_source
+from app.services.translation.corpus import ROOT, bengali_evaluation_sources, heldout_sources, kannada_evaluation_sources, normalize_source
 from app.services.transliteration.service import transliteration_service
 from app.services.text_entities import ENTITY_PATTERN, protected_identifiers
 
@@ -58,7 +58,7 @@ def lookup_reviewed(db: Session, text: str, source_language: str, target_languag
         text.strip(), language=source_language, direction="latin_to_native"
     )
     key = normalize_source(source_native)
-    frozen = kannada_evaluation_sources()
+    frozen = kannada_evaluation_sources() | bengali_evaluation_sources()
     if (source_language, key) in frozen or (source_language, normalize_source(text)) in frozen:
         return None
     row = db.query(ReviewedTranslation).filter_by(

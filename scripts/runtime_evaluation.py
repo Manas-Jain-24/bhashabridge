@@ -10,17 +10,18 @@ import subprocess
 import sys
 import time
 
-from build_runtime_evaluation import DEFAULT_DIRECTIONS, DIRECTORY, KANNADA_DIRECTORY
+from build_runtime_evaluation import BENGALI_DIRECTORY, DEFAULT_DIRECTIONS, DIRECTORY, KANNADA_DIRECTORY
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'backend'))
 DATA=DIRECTORY
-SUITES=(DATA, KANNADA_DIRECTORY)
+SUITES=(DATA, KANNADA_DIRECTORY, BENGALI_DIRECTORY)
 
 
 def load_cases(directory=DATA):
     manifest=json.loads((directory/'manifest.json').read_text(encoding='utf-8'))
-    for name,key in [('cases.jsonl','cases_sha256'),('intents.tsv','catalog_sha256')]:
+    catalog = 'sample.jsonl' if manifest.get('reference_corpus') else 'intents.tsv'
+    for name,key in [('cases.jsonl','cases_sha256'),(catalog,'catalog_sha256')]:
         if hashlib.sha256((directory/name).read_bytes()).hexdigest()!=manifest[key]:
             raise ValueError(f'Frozen evaluation changed: {name}')
     rows=[json.loads(line) for line in (directory/'cases.jsonl').read_text(encoding='utf-8').splitlines()]
@@ -39,6 +40,27 @@ def load_cases(directory=DATA):
     if any(len(splits)!=1 for splits in groups.values()):
         raise ValueError('Semantic family leaks across splits')
     return manifest,rows
+
+
+def score_references(attempts, rows):
+    from sacrebleu.metrics import BLEU, CHRF
+
+    reference = {row['id']: row['reference'] for row in rows}
+    groups = defaultdict(list)
+    for attempt in attempts:
+        groups[(attempt['source_language'], attempt['target_language'], attempt['path'])].append(attempt)
+    scores = {}
+    for (source, target, path), group in groups.items():
+        bleu, chrf = BLEU(tokenize='intl'), CHRF(word_order=2)
+        predictions = [attempt.get('result', {}).get('translation_native', '') for attempt in group]
+        refs = [reference[attempt['id']] for attempt in group]
+        scores[f'{source}->{target}:{path}'] = {
+            'examples': len(group), 'failed': predictions.count(''),
+            'bleu': bleu.corpus_score(predictions, [refs]).score,
+            'chrf_plus_plus': chrf.corpus_score(predictions, [refs]).score,
+            'bleu_signature': str(bleu.get_signature()), 'chrf_signature': str(chrf.get_signature()),
+        }
+    return scores
 
 
 def edit_distance(left,right):
@@ -96,7 +118,16 @@ async def run(args):
     manifest,rows=load_cases(args.cases)
     if args.split!='all': rows=[r for r in rows if r['split']==args.split]
     if args.limit: rows=rows[:args.limit]
-    paths=['native_local','roman_local'] if args.mode=='local' else ['roman_hybrid']
+    reference_corpus = bool(manifest.get('reference_corpus'))
+    if not rows or (reference_corpus and args.limit):
+        raise ValueError('Use a nonempty frozen split and select corpus sample size when freezing')
+    if reference_corpus:
+        if args.mode != 'local' or settings.TESTING or settings.USE_MOCK_MODELS or settings.TRANSLATION_ENGINE != 'indictrans2':
+            raise ValueError('Corpus scoring requires the real local IndicTrans2 route')
+        settings.TRANSLATION_MEMORY_ENABLED = False
+        paths = ['native_local', 'roman_local'] if 'roman' in manifest['input_forms'] else ['native_local']
+    else:
+        paths=['native_local','roman_local'] if args.mode=='local' else ['roman_hybrid']
     if args.mode=='hybrid' and args.max_cloud_calls<=0:
         raise ValueError('Hybrid requires an explicit positive --max-cloud-calls budget')
     settings.CLOUD_CALLS_PER_DAY=args.max_cloud_calls
@@ -110,6 +141,7 @@ async def run(args):
               'prompt_version':PROMPT_VERSION,'timeout_seconds':settings.REQUEST_TIMEOUT_SECONDS,
               'runner_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               'translation_engine':settings.TRANSLATION_ENGINE,'mock_models':settings.USE_MOCK_MODELS,
+              'reference_corpus':reference_corpus,'translation_memory_enabled':settings.TRANSLATION_MEMORY_ENABLED,
               'bengali_neural_transliteration':settings.BENGALI_NEURAL_TRANSLITERATION,
               'kannada_indicxlit':settings.KANNADA_INDICXLIT,
               'kannada_lexicon_sha256':hashlib.sha256(kannada_lexicon.read_bytes()).hexdigest() if kannada_lexicon.exists() else None,
@@ -120,7 +152,8 @@ async def run(args):
         if report['protocol']!=protocol: raise ValueError('Resume protocol/code/data mismatch; start a new report')
     else:
         report={'protocol':protocol,'human_reviewed':False,'accuracy_score':None,'promotion_eligible':False,
-                'scope':'Frozen draft diagnostics; no human quality scoring','complete':False,
+                'scope':('Held-out reference metrics; human review pending' if reference_corpus
+                         else 'Frozen draft diagnostics; no human quality scoring'),'complete':False,
                 'git_commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),
                 'expected_requests':len(rows)*len(paths),'attempts':[]}
     done={(row['id'],row['path']) for row in report['attempts']}
@@ -144,20 +177,27 @@ async def run(args):
                         value=await run_inference(lambda session: analyze_sync(request,session),db,1,'evaluation',row['source_language'],row['target_language'])
                     result=value.model_dump()
                     values=protected_values(source)
+                    if reference_corpus and not result.get('model_source', '').startswith('indictrans2'):
+                        raise ValueError('Expected a neural translation')
                     attempt.update(result=result,protected_values_preserved=all(
-                        protected_values(result[key])==values for key in ('translation_native','translation_roman')),
-                        source_estimate_cer_against_draft=edit_distance(result['native_text'],row['native_source'])/max(1,len(row['native_source'])),
-                        draft_reference_exact=result['translation_native'].strip()==row['draft_target'].strip())
+                        protected_values(result[key])==values for key in ('translation_native','translation_roman')))
+                    if not reference_corpus:
+                        attempt.update(source_estimate_cer_against_draft=edit_distance(result['native_text'],row['native_source'])/max(1,len(row['native_source'])),
+                                       draft_reference_exact=result['translation_native'].strip()==row['draft_target'].strip())
                 except Exception as error:
                     attempt.update(error=type(error).__name__,http_status=getattr(error,'status_code',None))
                 attempt['elapsed_seconds']=round(time.monotonic()-started,3)
                 report['attempts'].append(attempt)
-                report['summary']=summarize(report['attempts'])
-                save(args.output,report)
+                if not reference_corpus or len(report['attempts']) % 16 == 0:
+                    report['summary']=summarize(report['attempts'])
+                    save(args.output,report)
                 print(f"{len(report['attempts'])}/{report['expected_requests']} {row['id']} {path}",flush=True)
                 if args.pause: await asyncio.sleep(args.pause)
         report.update(complete=len(report['attempts'])==report['expected_requests'],runtime_metrics=metrics(),
             model_revision=getattr(getattr(indictrans2_adapter.model,'config',None),'_commit_hash',None))
+        report['summary'] = summarize(report['attempts'])
+        if reference_corpus:
+            report['reference_metrics'] = score_references(report['attempts'], rows)
         if indictrans2_adapter.model is not None:
             parameter=next(indictrans2_adapter.model.parameters())
             report['hardware']={'device':str(parameter.device),'dtype':str(parameter.dtype),
@@ -179,6 +219,7 @@ def main():
     parser.add_argument('--pause',type=float,default=0)
     parser.add_argument('--resume',action='store_true')
     parser.add_argument('--offline',action='store_true',help='Use cached local model weights')
+    parser.add_argument('--checkpoint', help='Local path or model ID for the IndicTrans2 checkpoint to evaluate')
     args=parser.parse_args()
     if args.limit<0 or not 0<=args.max_cloud_calls<=100 or not 0<=args.pause<=60:
         parser.error('Invalid limit, cloud budget (0–100), or pause (0–60)')
@@ -187,6 +228,8 @@ def main():
             parser.error('--offline requires local mode')
         os.environ['HF_HUB_OFFLINE'] = '1'
         os.environ['TRANSFORMERS_OFFLINE'] = '1'
+    if args.checkpoint:
+        os.environ['INDICTRANS2_MODEL_CHECKPOINT'] = args.checkpoint
     asyncio.run(run(args))
 
 

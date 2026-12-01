@@ -162,3 +162,51 @@ def test_deployment_check_requires_migrated_schema_and_account_configuration(db_
         'TESTING':False,'USE_MOCK_MODELS':False,'ALLOW_SQLITE_FALLBACK':False,'CORS_ORIGINS':['https://example.org']})
     migrate(db_session.get_bind())
     assert not checker.check(production,db_session.get_bind())['configuration_ready']
+
+def test_bengali_review_set_is_frozen_and_has_independent_review_fields(tmp_path):
+    from importlib import import_module
+    from pathlib import Path
+    import json
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+    runner = import_module('runtime_evaluation')
+    review = import_module('review_workflow')
+    manifest, cases = runner.load_cases(runner.BENGALI_DIRECTORY)
+    assert not manifest['human_reviewed'] and len(cases) == 200
+    assert {target: sum(row['target_language'] == target for row in cases) for target in ('hindi', 'marathi')} == {'hindi':100, 'marathi':100}
+    assert len({row['native_source'] for row in cases}) == len({row['roman_source'] for row in cases}) == 100
+    output = tmp_path / 'review-packet.json'
+    assert review.write_review_packet(runner.BENGALI_DIRECTORY, output) == 200
+    packet = json.loads(output.read_text(encoding='utf-8'))
+    assert not packet['human_reviewed'] and packet['cases_sha256'] == manifest['cases_sha256']
+    assert all(not row['acceptable_references'] and row['reviewer'] is None
+               and row['lesson_review']['evidence_supports_claim'] is None for row in packet['rows'])
+def test_reference_freeze_rotates_exclusions_and_scores_failures(tmp_path):
+    from importlib import import_module
+    from pathlib import Path
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+    freezer = import_module('freeze_corpus_evaluation')
+    runner = import_module('runtime_evaluation')
+    source = [('hello', 'नमस्ते', 'नमस्कार'), ('door', 'दरवाज़ा', 'दार'), ('water', 'पानी', 'पाणी')]
+    rows = [{'id': identifier, 'sentences': {'hindi': hindi, 'marathi': marathi}, 'source_split': 'test'}
+            for identifier, hindi, marathi in source]
+    options = {'seed': 12, 'count': 2, 'exclude': {'hello'}, 'directions': [('hindi', 'marathi')]}
+    manifest = freezer.freeze(rows, tmp_path / 'baseline', **options)
+    repeated = freezer.freeze(rows, tmp_path / 'another', **options)
+    assert manifest == repeated and set(manifest['source_ids']) == {'door', 'water'}
+    _, cases = runner.load_cases(tmp_path / 'baseline')
+    assert len(cases) == 2 and all(case['split'] == 'test' for case in cases)
+    attempts = [{**case, 'path': 'native_local'} for case in cases]
+    attempts[0]['result'] = {'translation_native': cases[0]['reference']}
+    attempts[1]['error'] = 'NoValidTranslation'
+    metrics = runner.score_references(attempts, cases)['hindi->marathi:native_local']
+    assert metrics['examples'] == 2 and metrics['failed'] == 1
+    assert 0 < metrics['chrf_plus_plus'] < 100
+    rows[1]['roman'] = {'hindi': 'darwaza'}
+    roman_options = {**options, 'count': 1, 'include_roman': True}
+    freezer.freeze(rows, tmp_path / 'roman', **roman_options)
+    roman_manifest, roman_cases = runner.load_cases(tmp_path / 'roman')
+    assert roman_manifest['input_forms'] == ['native', 'roman'] and roman_cases[0]['roman_source'] == 'darwaza'

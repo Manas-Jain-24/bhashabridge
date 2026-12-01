@@ -22,7 +22,7 @@ class EntityPreservationError(ValueError):
 
 
 class IndicScriptProcessor:
-    VERSION = 'windows-entities-v4'
+    VERSION = 'windows-entities-v5'
     CODES = {spec["flores"]: spec["iso"] for spec in LANGUAGES.values()}
     ENTITY = ENTITY_PATTERN
     MARKER = re.compile(r'[<\[]\s*(?:id|(?:आ[ईइय]|ऐ)\s*\.?\s*ड[ीि]\.?)\s*(\d+)\s*[>\]]', re.IGNORECASE)
@@ -38,7 +38,10 @@ class IndicScriptProcessor:
         text = text.translate(str.maketrans({'“':'"','”':'"','‘':"'",'’':"'",'–':'-','—':'-','\r':''}))
         return ''.join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
 
-    def preprocess_batch(self, texts, src_lang, tgt_lang=None, is_target=False):
+    def preprocess_without_numeric_masks(self, texts, src_lang, tgt_lang):
+        return self.preprocess_batch(texts, src_lang, tgt_lang, protect_numbers=False)
+
+    def preprocess_batch(self, texts, src_lang, tgt_lang=None, is_target=False, *, protect_numbers=True):
         if src_lang not in self.CODES or (not is_target and tgt_lang not in self.CODES):
             raise ValueError("Unsupported model language tag")
         source = self.CODES[src_lang]
@@ -48,13 +51,15 @@ class IndicScriptProcessor:
         # into the next request; the adapter holds its inference lock throughout.
         self._entity_maps = []
         for text in texts:
-            text = self._normalize(text.strip())
+            text = text.strip()
             entities = {}
             reserved = {int(m.group(1)) for m in self.MARKER.finditer(text)}
             serial = 0
             def protect(match):
                 nonlocal serial
                 value = match.group(0)
+                if match.lastgroup == 'number' and not protect_numbers:
+                    return value
                 serial += 1
                 while serial in reserved: serial += 1
                 # Sentence punctuation is not part of an URL.
@@ -62,11 +67,18 @@ class IndicScriptProcessor:
                 if match.lastgroup=='url':
                     value = value.rstrip('.,;!?।)')
                     suffix = match.group(0)[len(value):]
+                if match.lastgroup == 'number':
+                    value = self._normalize(value)
                 entities[serial] = value
                 return f'<ID{serial}>'+suffix
             if self.inference: text = self.ENTITY.sub(protect, text)
             self._entity_maps.append(entities)
-            normalized = normalizer.normalize(text.strip())
+            text = self._normalize(text.strip())
+            # Bengali's precomposed nukta letters canonically decompose. Doing
+            # this before Indic NLP prevents it from emitting a literal \u09BC.
+            if source == 'bn':
+                text = unicodedata.normalize('NFC', text)
+            normalized = normalizer.normalize(text)
             tokens = indic_tokenize.trivial_tokenize(normalized, source)
             unified = self._transliterator.transliterate(" ".join(tokens), source, "hi")
             unified = unified.replace(" ् ", "्")

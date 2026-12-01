@@ -113,6 +113,17 @@ def test_contrasts_must_quote_the_actual_source_and_target():
     assert validate_candidate(result, 'Mujhe bengali seekhni hai', 'hindi', 'bengali').contrasts == []
 
 
+def test_contextual_previews_follow_the_same_language_and_value_checks():
+    original = 'Mujhe bengali seekhni hai'
+    result = candidate()
+    reading = result.meaning_alternatives[0]
+    reading.translation_native = 'আমি বাংলা শিখতে চাই।'
+    assert validate_candidate(result, original, 'hindi', 'bengali').meaning_alternatives[0].translation_native == reading.translation_native
+    reading.translation_native = 'আমি 7 দিন বাংলা শিখতে চাই।'
+    with pytest.raises(ValueError, match='Meaning preview changed'):
+        validate_candidate(result, original, 'hindi', 'bengali')
+
+
 def test_protected_tokens_preserve_case_and_indic_numeral_equivalence():
     assert protected_values('৭ https://example.org/Team @User') == protected_values('7 https://example.org/Team @User')
     assert protected_values('7 https://example.org/Team') != protected_values('7 https://example.org/team')

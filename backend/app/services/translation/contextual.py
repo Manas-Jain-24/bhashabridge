@@ -3,14 +3,13 @@
 This is model assistance, not an independent correctness certificate. No output is
 written to reviewed memory or training data. Local inference remains available.
 """
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from copy import deepcopy
 import json
 import logging
 import re
 import threading
 import time
-import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,19 +18,20 @@ from fastapi import HTTPException
 from app.core.config import settings
 from app.core.languages import LANGUAGES, check_source_script, has_native
 from app.services.explanation.llm_tutor import EnglishGloss, llm_tutor
-from app.services.text_entities import ENTITY_PATTERN
+from app.services.text_entities import protected_values
 from app.services.translation.generation import validate_native_output
 from app.services.runtime import provider_event, check_deadline
 from app.services.explanation.llm_tutor import ProviderUnavailable
 
 logger = logging.getLogger(__name__)
-PROMPT_VERSION = 'raw-source-context-v3'
+PROMPT_VERSION = 'raw-source-context-v4'
 
 
 class MeaningChoice(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     label: str = Field(min_length=1, max_length=120)
     source_text: str = Field(min_length=1, max_length=2000)
+    translation_native: str | None = Field(default=None, min_length=1, max_length=4000)
 
 
 class GroundedContrast(BaseModel):
@@ -51,26 +51,6 @@ class ContextualCandidate(BaseModel):
     meaning_note: str | None = Field(max_length=500)
     meaning_alternatives: list[MeaningChoice] = Field(max_length=3)
     contrasts: list[GroundedContrast] = Field(max_length=3)
-
-
-def protected_values(text):
-    """Exact opaque identifiers plus numerals, allowing Indic digit equivalents."""
-    opaque = []
-    def remove(match):
-        value = match.group(0)
-        if match.lastgroup == 'number':
-            # Parse numeric expressions together with any preceding sign below.
-            return value
-        if match.lastgroup == 'url':
-            value = value.rstrip('.,;!?।)')
-        opaque.append(value)
-        return ' '
-    remainder = ENTITY_PATTERN.sub(remove, text)
-    # Digits inside URLs/handles are literal identifier characters, not numbers.
-    remainder = ''.join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in remainder)
-    remainder = remainder.replace('\u2212', '-')
-    numbers = re.findall(r'[+\-]?(?:\d+(?:[.,:/+\\\-]\d+)*|[.,]\d+)%?', remainder)
-    return Counter(opaque + numbers)
 
 
 def validate_candidate(candidate, original, source_language, target_language):
@@ -104,6 +84,13 @@ def validate_candidate(candidate, original, source_language, target_language):
             raise ValueError('Meaning choice must use the source language script')
         if protected_values(choice.source_text) != protected_values(original):
             raise ValueError('Meaning choice changed an identifier or number')
+        if choice.translation_native:
+            check_source_script(choice.translation_native, target_language)
+            if not has_native(choice.translation_native, target_language):
+                raise ValueError('Meaning preview must use the target language script')
+            validate_native_output(choice.translation_native, original)
+            if protected_values(choice.translation_native) != protected_values(original):
+                raise ValueError('Meaning preview changed an identifier or number')
         choices.add(choice.source_text.strip())
     if len(choices) != len(candidate.meaning_alternatives):
         raise ValueError('Duplicate meaning choices')
@@ -171,7 +158,8 @@ class ContextualTranslator:
                         'Never invent context or expand a short ambiguous sentence with an obligation '
                         'or desire that it does not establish. When multiple materially different readings remain, '
                         'set assessment=ambiguous, explain uncertainty in a short English meaning_note, select a '
-                        'reasonable reading and offer 2-3 explicit source-language rephrasings with English labels. '
+                        'reasonable reading and offer 2-3 explicit source-language rephrasings with English labels '
+                        'and faithful native target-language previews. '
                         'Otherwise use equivalent or corrected relative to the draft; set meaning_note=null and '
                         'meaning_alternatives=[]. english_meaning must describe the TARGET you actually produced. '
                         'Return at most three short grammar contrasts, each anchored by a literal source_quote '

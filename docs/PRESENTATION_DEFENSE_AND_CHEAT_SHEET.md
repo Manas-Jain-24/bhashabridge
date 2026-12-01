@@ -1,6 +1,6 @@
 # BhashaBridge — Final Presentation & Viva Defense Cheat Sheet
 
-> **Presenters**: Manas Vinod Jain (S20240030387) & Satyam Kumar (S20240020219)  
+> **Presenter**: Manas Vinod Jain (S20240030387)  
 > **Institute**: Indian Institute of Information Technology (IIIT) Sri City  
 > **Course**: Natural Language Processing (NLP)  
 > **Presentation File**: `C:\Users\HP\Desktop\NLP\BhashaBridge_Presentation_Polished.pptx`  
@@ -12,7 +12,7 @@
 
 ### Slide 1: Title & Problem Statement
 * **The Pitch**:
-  > *"Respected professors, we are Manas Vinod Jain and Satyam Kumar from IIIT Sri City. Today we are presenting BhashaBridge, an NLP-powered cross-lingual learning platform bridging Hindi and Marathi. While Hindi and Marathi share the Devanagari script and hundreds of Sanskrit cognates, beginners who understand spoken Marathi are completely blocked because they cannot read or write Devanagari fluently. Generic translators like Google Translate fail learners because they output isolated raw text without explaining grammatical shifts—such as Marathi preserving the Sanskrit Neuter gender and using synthetic case suffixes. BhashaBridge solves this with a 3-tier Roman–Devanagari bridge, 100% token alignment, and contrastive grammar explanations."*
+  > *"Respected professors, I am Manas Vinod Jain from IIIT Sri City. Today I am presenting BhashaBridge, an NLP-powered cross-lingual learning platform bridging Hindi and Marathi. While Hindi and Marathi share the Devanagari script and hundreds of Sanskrit cognates, beginners who understand spoken Marathi are completely blocked because they cannot read or write Devanagari fluently. Generic translators like Google Translate fail learners because they output isolated raw text without explaining grammatical shifts—such as Marathi preserving the Sanskrit Neuter gender and using synthetic case suffixes. BhashaBridge solves this with a 3-tier Roman–Devanagari bridge, 100% token alignment, and contrastive grammar explanations."*
 
 ---
 

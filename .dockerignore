@@ -1,4 +1,6 @@
 .git
+.demo
+.playwright-cli
 **/.env*
 **/.venv
 **/node_modules
@@ -8,10 +10,15 @@
 **/*.sqlite*
 **/*.db
 **/*.log
+*.pdf
 frontend/dist
 models
 output
 data/raw
+data/processed/expanded/transliteration
+data/processed/translation-quality-v1
+data/processed/translation-quality-v2
+data/quality/reports
 ml/experiments
 ml/evaluation
 ml/transliteration/weights/*_backup.pt
